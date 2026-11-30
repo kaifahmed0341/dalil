@@ -898,7 +898,10 @@ GOLD = passage("sample-gold-card:p1:3", "Benefits of the Gold card: the ability 
 
 @pytest.mark.parametrize("claim, kept", [
     ("Gold card holders can sponsor their parents.", False),
+    # Cut by the support rule: most of its key words are not in the source.
     ("Gold card holders can sponsor their brothers and sisters.", False),
+    # Passes the support rule; only the asked-word rule cuts it.
+    ("Gold card holders can sponsor family members, including their parents.", False),
     ("Gold card holders can sponsor family members, including spouses and children.", True),
 ])
 def test_a_claim_may_not_name_what_its_sources_do_not_carry(claim, kept):
