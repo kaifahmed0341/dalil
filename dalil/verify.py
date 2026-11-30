@@ -326,6 +326,13 @@ def _script(text: str) -> str:
     return language(text)
 
 
+def _states_reran_value(claim: str, citations: Iterable["CitationCheck"]) -> bool:
+    """True when the claim states a value that one of its data citations reran."""
+    stated = numbers(claim)
+    return any(c.ok and c.citation.get("sql") and numbers(str(c.citation.get("value") or ""))
+               and numbers(str(c.citation.get("value") or "")) <= stated for c in citations)
+
+
 def support(claim: str, evidence: str) -> float:
     """Share of the claim's key words, stemmed and without stopwords, found in the evidence."""
     from dalil.retrieve import tokenize
@@ -634,7 +641,7 @@ class Verifier:
                         result.kept = False
                         result.reasons.append("no one source says what the claim answers; missing from every "
                                               "single document: " + ", ".join(missing))
-                    elif (absent := self.asked_but_absent(text, evidence)):
+                    elif (absent := self.asked_but_absent(text, evidence, result.citations)):
                         result.kept = False
                         result.reasons.append("names what the question asks about but its sources do not say: "
                                               + ", ".join(absent))
@@ -714,14 +721,15 @@ class Verifier:
             if gaps:
                 problems.append("no one source says what the claim answers; missing from every single document: "
                                 + ", ".join(gaps))
-            elif (absent := self.asked_but_absent(en, evidence)):
+            elif (absent := self.asked_but_absent(en, evidence, result.citations)):
                 problems.append("its English version names what the question asks about but its sources do not "
                                 "say: " + ", ".join(absent))
         if problems:
             result.kept = False
             result.reasons.extend(problems)
 
-    def asked_but_absent(self, claim: str, evidence: str) -> list[str]:
+    def asked_but_absent(self, claim: str, evidence: str,
+                         citations: list[CitationCheck] = ()) -> list[str]:
         """The claim's words that repeat the question and that its sources do
         not carry, such as "parents" in "Golden visa holders can sponsor their
         parents" over "the ability to sponsor family members, including
@@ -729,9 +737,17 @@ class Verifier:
         echoing the asked word over a source that never says it is the
         commonest way a small model states the answer the resident hoped for.
         Words that only say what kind of answer is wanted ("need", "can",
-        "how long") do not count."""
+        "how long") do not count.
+
+        A claim that states the value its data citation reran answers from
+        that lookup, as in stitched() below: "ICP handles 3763072 residence
+        permit renewals" repeats the question's "handle" over a count whose
+        rerun is the evidence. Its wording is still checked against its
+        sources by the support rule."""
         from dalil.retrieve import tokenize
         from dalil.safety import subject_generic
+        if _states_reran_value(claim, citations):
+            return []
         asked = ({t for t in tokenize(claim) if not t.isdigit()} & set(tokenize(self.question))) \
             - subject_generic() - _ROLE_WORDS
         return sorted(asked - set(tokenize(evidence)))
@@ -753,9 +769,7 @@ class Verifier:
         # A claim that states a value its data citation reran answers from that
         # lookup, not from documents joined together; its wording is still
         # checked against its sources and the rule's own sentence above.
-        stated = numbers(claim)
-        if any(c.ok and c.citation.get("sql") and numbers(str(c.citation.get("value") or "")) <= stated
-               and numbers(str(c.citation.get("value") or "")) for c in citations):
+        if _states_reran_value(claim, citations):
             return []
         by_doc: dict[str, set[str]] = {}
         for c in citations:

@@ -512,6 +512,23 @@ def test_a_data_backed_claim_is_not_treated_as_stitched_from_documents(local):
     assert not v.check_answer([plain]).sentences[0].kept
 
 
+def test_a_data_backed_claim_may_repeat_the_question_s_verb(local):
+    """"handle" comes from the question and no source says it, but the claim
+    states the count its data citation reran, so it answers from that lookup.
+    The asked-word rule still cuts such a word in a claim with no reran value
+    (test_a_claim_may_not_name_what_its_sources_do_not_carry)."""
+    cit = {"table": MEDICAL.table, "sql": MEDICAL.sql, "column": "exams", "value": "1424313"}
+    v = Verifier({p["passage_id"]: p for p in PASSAGES}, data_lookup(local), allowed_sql=[MEDICAL.sql],
+                 data_facts={MEDICAL.sql: MEDICAL.fact},
+                 question="How many medical fitness exams does Emirates Health Services handle each year?")
+    claim = {"text": "Emirates Health Services handles 1,424,313 medical fitness exams.", "citations": [cit, QUOTE]}
+    out = v.check_answer([claim]).sentences[0]
+    assert out.kept, out.reasons
+    assert v.asked_but_absent("Emirates Health Services handles medical fitness exams.",
+                              "Emirates Health Services carried out medical fitness exams") \
+        == ["handl"]
+
+
 def test_an_arabic_claim_in_other_words_is_backed_by_the_rule_meaning():
     from dalil.verify import support
     rule = next(r for r in RULES if r.name == "tasheel_centres")
