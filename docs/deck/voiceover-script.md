@@ -8,7 +8,7 @@ The video is `dalil-demo.mp4` in this folder: about 2 minutes 20 seconds, captio
 
 > Residents in the UAE ask the same questions every day. The answers are spread over a dozen government sites, and a wrong one costs someone a fine. This is Dalil. It answers from the official sources, and a person approves every answer before it goes out.
 
-**2. Track.** Caption: "Open Agent Hackathon 2026, Track 02..."
+**2. Track.** Caption: "Open Agent Hackathon 2026, Track 02..." (October deck, before the ITU final)
 
 > We built it for Track 02, the agent that can explain why.
 

@@ -43,7 +43,7 @@ Built in four steps, with exact rebuild commands below:
 3. **Cut** each page into passages of about 300 to 1,200 characters, at sentence and paragraph ends, before law article headings. Every passage is an exact slice of its page, so a citation points at one span on one page.
 4. **Index** the passages for BM25 and with Nemotron-3-Embed-1B vectors, and store them in ITU's own `KnowledgeBase` class and ChromaDB collections (`scripts/build_itu_kb.py`).
 
-Today it holds 53 documents, 45 used for answers, and **1,030 passages**. Eight more files are the publishers' terms of use, kept as evidence for the licence notes. Three documents are in Arabic: the PDPL and two digital government policies.
+Today it holds 53 documents, 45 used for answers, and **1,030 passages**. Eight more files are the publishers' terms of use, kept as evidence for the licence notes. Three documents are in Arabic: the PDPL and two digital government policies. The 25 November video and the cards say 1,024 passages: the video ran the code at `49e8e0e`, which cut the same 53 documents into 1,024; this branch's passage building cuts them into 1,030.
 
 **The documents are not in this repository.** Most UAE publishers do not allow their pages to be republished; the u.ae portal says "any unauthorised use, reproduction or printing of the information and materials contained in this website, is strictly prohibited." So the repository carries the manifest, the build scripts and [data/KNOWLEDGE-BASE.json](data/KNOWLEDGE-BASE.json), which describes the built knowledge base without its text: for each document, its source, hash, pages, passage count and a hash over its passages. A rebuild can be checked against it document by document.
 
@@ -76,7 +76,7 @@ A profile names:
 To add a base for another country or field, such as a university's regulations:
 
 1. Make `kb/<id>/`, with a `MANIFEST.csv` in the columns above and a `profile.json` modelled on `kb/uk/profile.json`.
-2. Build it: `scripts/fetch_corpus.py`, `scripts/extract_corpus.py` and `scripts/build_passages.py`, each with `--manifest kb/<id>/MANIFEST.csv` and its folders, as `kb/uk/README.md` shows.
+2. Build it: `scripts/fetch_corpus.py`, `scripts/extract_corpus.py` and `scripts/build_passages.py`: the first two with `--manifest kb/<id>/MANIFEST.csv` and `--corpus-dir`, extraction with `--out`, and passages with `--documents` and `--out`, as `kb/uk/README.md` shows.
 3. Laws are recognised from their titles ("Law No. (7) of 2020", "مرسوم بقانون اتحادي رقم 45 لسنة 2021") and services from their page titles, so the scope-article and subject rules work on the new documents unchanged.
 4. Write its scenarios as data, like `kb/uk/scenarios.json`, and run `scripts/run_scenarios.py kb/<id>/scenarios.json --kb <id>`.
 
@@ -185,4 +185,4 @@ A 4B model writes the drafts, so it sometimes keeps a true sentence that does no
 
 ## Licence
 
-Apache 2.0 for the code. The documents keep their publishers' terms; the Bayanat datasets are CC BY 4.0.
+Apache 2.0 for the code. The documents keep their publishers' terms; of the four Bayanat datasets, the ICP transactions and the EHS medical fitness exams are CC BY-SA 4.0 and the MOHRE Tasheel centres and solved complaints are CC BY 4.0 (see [data/open/README.md](data/open/README.md)).

@@ -53,6 +53,7 @@ with sync_playwright() as p:
     pg.goto("http://127.0.0.1:8787/#" + START_ID, wait_until="networkidle")
     pg.mouse.move(800, 500)
     cap("Dalil answers questions about UAE government services. Every sentence is checked against official sources, and a person approves it before it goes out.", 8)
+    # The October deck's recording, for the Open Agent Hackathon, before the ITU final.
     cap("Open Agent Hackathon 2026, Track 02: The Agent That Can Explain Why.", 4)
 
     point(pg.locator("#ask-input"))
