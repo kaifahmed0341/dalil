@@ -116,6 +116,8 @@ Measured on the same laptop and model servers, on the code of commit `e355e5c`, 
 | UK base asked the approved UAE data-protection question, same store | not reused 5 of 5 |
 | Reuse of the English answer stopped, then the question asked again | normal path 5 of 5, waiting for a reviewer |
 
+After the three review rounds, the five runs and both scenario runs were taken again at `6f25af3`, the pull request's head: every row above came out the same, 5 of 5, the repeats again took under 0.01 seconds, the first answers 5.3 to 8.2 seconds, and with reuse off the ITU scenarios passed 10 of 10 steps in English and 10 of 10 in Arabic.
+
 A reused answer's audit trail holds three steps: the screener, one reuse event and the delivery. The reuse event names the approved answer, who approved it and when, that the match was exact and that the knowledge-base fingerprint matched, and says the writer and checker did not run. The screen shows "Approved earlier by Reviewer One on 30 Nov, 23:05. Sources unchanged." (`docs/screenshots/reuse/after-reused-answer.jpg`).
 
 ## Earlier measurements
