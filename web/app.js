@@ -82,6 +82,7 @@
     awaiting_review: { label: "Awaiting review", cls: "pill-awaiting" },
     held: { label: "Held", cls: "pill-held" },
     approved: { label: "Approved and sent", cls: "pill-approved" },
+    reused: { label: "Reused approved answer", cls: "pill-approved" },
     rejected: { label: "Rejected, not sent", cls: "pill-rejected" },
   };
   function statusPill(status) {
@@ -243,6 +244,17 @@
       if (s.state === "running") runningAssigned = true;
       out.push(s);
     }
+    // A reused answer ran only the screener: say so instead of showing steps that did not run.
+    const reused = firstOf(audit, "reused");
+    if (reused) {
+      for (const s of out) {
+        if (s.key === "search" || s.key === "write" || s.key === "check") {
+          s.state = "skipped"; s.text = "Not run: approved answer reused"; s.dur = null;
+        } else if (s.key === "review") {
+          s.state = "done"; s.text = "Approved earlier" + (obj(reused.detail).approved_by ? " by " + obj(reused.detail).approved_by : ""); s.dur = null;
+        }
+      }
+    }
     return out;
   }
 
@@ -340,7 +352,18 @@
           text: str || ((a.kind === "approved" ? "Approved" : "Rejected") + (d.reviewer ? " by " + d.reviewer : "") + "."),
           note: d.note || "" };
       case "delivered":
-        return { part: "Distributor", node: "D", text: str || "Sent to the resident. Only the kept sentences went out." };
+        return { part: "Distributor", node: "D", text: str || (d.reused_from
+          ? "Sent to the resident: the approved answer's kept sentences, unchanged."
+          : "Sent to the resident. Only the kept sentences went out.") };
+      case "reused":
+        return { part: "Reuse", node: "P", text: "Answered from answer " + (d.source_id || "") + " to the same question, approved by "
+          + (d.approved_by || "a reviewer") + " on " + fmtTime(d.approved_at) + ". "
+          + (d.fingerprint_matched ? "The sources are unchanged since then. " : "") + "No search, writer or checker ran." };
+      case "reuse_skipped":
+        return { part: "Reuse", text: "Not reused: " + (d.why || "no approved answer") + ". The question takes the normal path." };
+      case "reuse_stopped":
+        return { part: "Reuse", node: "P", text: "Reuse of answer " + (d.source_id || "") + " stopped by " + (d.reviewer || "a reviewer")
+          + ". The same question now waits for a reviewer.", note: d.note || "" };
       case "memory_written":
         return { part: "Review memory", node: "SINK", text: d.available === false
           ? "The review memory was not available. The decision is kept in the audit trail."
@@ -373,6 +396,7 @@
     get: (id) => http("GET", "/api/questions/" + encodeURIComponent(id)),
     ask: (question) => http("POST", "/api/questions", { question }),
     review: (id, body) => http("POST", "/api/questions/" + encodeURIComponent(id) + "/review", body),
+    stopReuse: (id, body) => http("POST", "/api/questions/" + encodeURIComponent(id) + "/stop-reuse", body),
     page: (doc, page) => http("GET", "/api/documents/" + encodeURIComponent(doc) + "/pages/" + encodeURIComponent(page)),
     fileUrl: (doc) => "/api/documents/" + encodeURIComponent(doc) + "/file",
     knowledgeBases: () => http("GET", "/api/knowledge-bases"),
@@ -449,6 +473,7 @@
         return [Object.assign({ active: true, loaded: true }, kb)];
       },
       switchKnowledgeBase: async () => { throw new Error("Sample data has one knowledge base."); },
+      stopReuse: async () => { throw new Error("Sample data does not reuse answers."); },
     };
   }
 
@@ -519,6 +544,11 @@
         h("p", { class: "health-line" },
           h("span", { class: "dot " + (ds.on ? "dot-on" : "dot-off"), "aria-hidden": "true" }),
           h("span", { class: "health-key" }, ds.label), h("span", { class: "health-val" }, ds.detail)));
+      state.reuseMode = !!(hl.review_mode && hl.review_mode.reuse_approved);
+      if (hl.review_mode && hl.review_mode.label) {
+        el.append(h("p", { class: "health-line", "data-review-mode": state.reuseMode ? "reuse" : "review-all" },
+          h("span", { class: "health-key" }, hl.review_mode.label)));
+      }
       // Each knowledge base names its own country in the ask box.
       const kbInfo = hl.knowledge_base;
       if (kbInfo && kbInfo.ask_label) $("ask-label").textContent = kbInfo.ask_label;
@@ -723,7 +753,7 @@
     const meta = clear($("q-meta"));
     meta.append(statusPill(r.status));
     if (r.check) meta.append(h("span", { class: "check-status check-" + r.check.status }, CHECK[r.check.status] || r.check.status));
-    const queued = firstOf(r.audit || [], "queued");
+    const queued = firstOf(r.audit || [], "queued") || firstOf(r.audit || [], "reused");
     if (queued && ms(r.created_at) !== null) {
       meta.append(h("span", { class: "answered-in" }, "Answered in " + fmtDur(ms(queued.at) - ms(r.created_at))));
     }
@@ -759,6 +789,10 @@
       box.append(h("div", { class: "note note-warn", role: "note" },
         h("strong", null, "Dalil stopped before it finished this answer."),
         h("span", null, " Nothing will be sent. The answer is held for a person, and the audit trail shows where it stopped.")));
+    } else if (r.status === "reused") {
+      box.append(h("div", { class: "note note-ok", role: "note" },
+        h("strong", null, reuseLine(r)),
+        h("span", null, r.reuse_stopped ? " Reuse was stopped afterwards; the same question now waits for a reviewer." : " Sent without a new review.")));
     } else if (r.status === "held" && !r.review) {
       box.append(h("div", { class: "note note-warn", role: "note" },
         h("strong", null, "Held."),
@@ -1076,17 +1110,41 @@
     const rule = $("review-rule");
     const approve = $("btn-approve");
     const reject = $("btn-reject");
+    const stop = $("btn-stop-reuse");
+    // Stopping reuse: on a reused answer, or on an approved one while reuse is on.
+    const canStop = !r.reuse_stopped && (r.status === "reused" || (r.status === "approved" && state.reuseMode));
+    stop.hidden = !canStop;
+    stop.disabled = state.busy;
+    approve.hidden = reject.hidden = r.status === "reused";
+    const stopped = r.reuse_stopped
+      ? h("p", tx(r.reuse_stopped.note || "", { class: "review-note" }), "Reuse stopped by " + (r.reuse_stopped.reviewer || "a reviewer")
+        + ", " + fmtTime(r.reuse_stopped.at) + (r.reuse_stopped.note ? ". Note: " + r.reuse_stopped.note : ""))
+      : null;
+
+    if (r.status === "reused") {
+      add(clear(done), h("span", { class: "pill pill-approved" }, "Reused approved answer"), h("span", null, " " + reuseLine(r)), stopped);
+      done.hidden = false;
+      fields.hidden = !canStop;
+      $("review-form").classList.toggle("is-decided", !canStop);
+      rule.textContent = canStop
+        ? "A person approved this exact question before and the sources have not changed. Stop reusing it, with a note, to send this question to a reviewer again."
+        : "Reuse of this answer was stopped. The same question now waits for a reviewer.";
+      return;
+    }
 
     if (r.review) {
       const ok = r.review.decision === "approve";
       add(clear(done),
         h("span", { class: "pill " + (ok ? "pill-approved" : "pill-rejected") }, ok ? "Approved and sent" : "Rejected, not sent"),
         h("span", null, " by ", h("strong", null, r.review.reviewer || "unknown"), ", " + fmtTime(r.review.at)),
-        r.review.note ? h("p", tx(r.review.note, { class: "review-note" }), "Note: " + r.review.note) : null);
+        r.review.note ? h("p", tx(r.review.note, { class: "review-note" }), "Note: " + r.review.note) : null, stopped);
       done.hidden = false;
-      fields.hidden = true;
-      approve.disabled = true; reject.disabled = true; $("review-form").classList.add("is-decided");
+      fields.hidden = !canStop;
+      approve.disabled = true; reject.disabled = true;
+      approve.hidden = reject.hidden = canStop;
+      $("review-form").classList.toggle("is-decided", !canStop);
       rule.textContent = ok ? "The kept sentences were sent to the resident. A decision cannot be changed." : "Nothing was sent. The note goes back to Dalil for similar questions. A decision cannot be changed.";
+      if (canStop) rule.textContent += " While reuse is on, the same question gets this answer at once; stop reusing it to review that question again.";
       return;
     }
     done.hidden = true; $("review-form").classList.remove("is-decided");
@@ -1136,6 +1194,41 @@
       state.busy = false;
       renderReview(state.record);
       notify("The decision was not saved: " + e.message + ".");
+    }
+  }
+
+  function reuseLine(r) {
+    const d = obj((firstOf(r.audit || [], "reused") || {}).detail);
+    return "Approved earlier by " + (d.approved_by || "a reviewer") + " on " + fmtTime(d.approved_at) + "."
+      + (d.fingerprint_matched ? " Sources unchanged." : "");
+  }
+
+  async function stopReuse() {
+    const r = state.record;
+    if (!r || state.busy) return;
+    const nameEl = $("reviewer");
+    const reviewer = nameEl.value.trim();
+    if (!reviewer) {
+      nameEl.setAttribute("aria-invalid", "true");
+      nameEl.focus();
+      notify("Enter your name before you stop reusing an answer.");
+      return;
+    }
+    nameEl.removeAttribute("aria-invalid");
+    state.busy = true;
+    renderReview(r);
+    try {
+      const updated = await api.stopReuse(r.id, { reviewer, note: $("note").value.trim() });
+      notify(null);
+      $("note").value = "";
+      state.record = updated && updated.id ? updated : await api.get(r.id);
+      state.busy = false;
+      renderRecord();
+      await loadQueue();
+    } catch (e) {
+      state.busy = false;
+      renderReview(state.record);
+      notify("Reuse was not stopped: " + e.message + ".");
     }
   }
 
@@ -1239,6 +1332,7 @@
     $("ask-form").addEventListener("submit", ask);
     $("btn-approve").addEventListener("click", () => decide("approve"));
     $("btn-reject").addEventListener("click", () => decide("reject"));
+    $("btn-stop-reuse").addEventListener("click", stopReuse);
     $("review-form").addEventListener("submit", (e) => e.preventDefault());
     initTabs();
     if (MOCK) document.title = "Dalil reviewer (sample data)";

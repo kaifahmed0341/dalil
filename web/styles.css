@@ -296,6 +296,7 @@ abbr[title] { text-decoration: none; }
 .callout-caveat .callout-label { color: var(--working-fg); }
 
 .note { border-radius: var(--radius); padding: 10px 14px; border: 1px solid; margin-bottom: 14px; font-size: 0.9375rem; }
+.note-ok { background: var(--approved-bg); color: var(--approved-fg); border-color: var(--approved-fg); }
 .note-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-line); }
 
 .working { padding: 12px 16px; margin-bottom: 14px; background: var(--working-bg); color: var(--working-fg); border-radius: var(--radius); font-size: 0.9375rem; }
