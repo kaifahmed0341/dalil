@@ -18,7 +18,8 @@ from typing import Any, Iterator
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB = REPO_ROOT / "build" / "dalil.db"
 
-STATUSES = ("held", "awaiting_review", "approved", "rejected")
+# "reused": answered from an earlier approval (dalil/reuse.py), never reviewed itself.
+STATUSES = ("held", "awaiting_review", "approved", "rejected", "reused")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS questions (
@@ -48,6 +49,26 @@ CREATE TABLE IF NOT EXISTS audit_events (
     at TEXT NOT NULL,
     kind TEXT NOT NULL,
     detail TEXT NOT NULL
+);
+-- Reuse of approved answers (dalil/reuse.py). A row here only says the
+-- question could be reused once approved; the approval is in reviews.
+CREATE TABLE IF NOT EXISTS reuse_keys (
+    question_id TEXT PRIMARY KEY REFERENCES questions(id),
+    kb TEXT NOT NULL,
+    key TEXT NOT NULL,
+    language TEXT NOT NULL,
+    fingerprint TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reuse_keys_key ON reuse_keys(kb, key);
+CREATE TABLE IF NOT EXISTS reuses (
+    question_id TEXT PRIMARY KEY REFERENCES questions(id),
+    source_id TEXT NOT NULL REFERENCES questions(id)
+);
+CREATE TABLE IF NOT EXISTS reuse_stops (
+    source_id TEXT PRIMARY KEY REFERENCES questions(id),
+    reviewer TEXT NOT NULL,
+    note TEXT NOT NULL,
+    at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS audit_events_question ON audit_events(question_id, id);
 CREATE TRIGGER IF NOT EXISTS audit_events_no_update BEFORE UPDATE ON audit_events
@@ -146,6 +167,105 @@ class Store:
                 c.execute("INSERT INTO audit_events (question_id, at, kind, detail) VALUES (?, ?, ?, ?)",
                           (question_id, now(), "delivered", json.dumps({"reviewer": reviewer.strip()})))
 
+    def mark_reusable(self, question_id: str, kb: str, key: str, language: str, fingerprint: str) -> None:
+        """Note that this answer may be reused once a reviewer approves it."""
+        with self._conn() as c:
+            c.execute("INSERT OR REPLACE INTO reuse_keys (question_id, kb, key, language, fingerprint) "
+                      "VALUES (?, ?, ?, ?, ?)", (question_id, kb, key, language, fingerprint))
+
+    def reusable(self, kb: str, key: str) -> dict[str, Any] | None:
+        """The newest reviewed answer with this key in this knowledge base, by
+        review time, with its decision and whether its reuse was stopped; or
+        None when no answer with this key has been reviewed."""
+        with self._conn() as c:
+            row = c.execute(
+                "SELECT k.question_id, k.language, k.fingerprint, r.decision, r.reviewer, r.at, "
+                "s.source_id IS NOT NULL AS stopped FROM reuse_keys k "
+                "JOIN reviews r ON r.question_id = k.question_id "
+                "LEFT JOIN reuse_stops s ON s.source_id = k.question_id "
+                "WHERE k.kb = ? AND k.key = ? ORDER BY r.at DESC, r.rowid DESC LIMIT 1", (kb, key)).fetchone()
+        if row is None:
+            return None
+        decision = row["decision"]
+        if decision == "approve":
+            # A later rejection of the same question counts too, even when that
+            # answer was never recorded for reuse (drafted with reuse off, or not eligible).
+            from dalil.reuse import key as reuse_key
+            with self._conn() as c:
+                later = c.execute("SELECT q.question_redacted FROM reviews r JOIN questions q ON q.id = r.question_id "
+                                  "WHERE r.decision = 'reject' AND r.at > ?", (row["at"],)).fetchall()
+            if any(reuse_key(r["question_redacted"]) == key for r in later):
+                decision = "reject"
+        return {"source_id": row["question_id"], "language": row["language"], "fingerprint": row["fingerprint"],
+                "decision": decision, "reviewer": row["reviewer"], "approved_at": row["at"],
+                "stopped": bool(row["stopped"])}
+
+    def reuse(self, question_id: str, source: dict[str, Any], fingerprint: str) -> dict[str, Any]:
+        """Answer question_id with the approved source's record, unchanged, in
+        one write-locked transaction, and log the reuse and the delivery.
+        Returns the copied record."""
+        sid = source["source_id"]
+        with self._conn() as c:
+            c.execute("BEGIN IMMEDIATE")  # a concurrent stop cannot land between the checks and the copy
+            rec = c.execute('SELECT retrieval, data, draft, "check" FROM records WHERE question_id = ?',
+                            (sid,)).fetchone()
+            status = c.execute("SELECT status FROM questions WHERE id = ?", (sid,)).fetchone()
+            if rec is None or status is None or status["status"] != "approved":
+                raise ReviewError("the source answer is not an approved answer")
+            # A reviewer may have stopped it since the lookup.
+            if c.execute("SELECT 1 FROM reuse_stops WHERE source_id = ?", (sid,)).fetchone():
+                raise ReviewError("reuse of the source answer was stopped")
+            c.execute('INSERT INTO records (question_id, retrieval, data, draft, "check") VALUES (?, ?, ?, ?, ?)',
+                      (question_id, rec["retrieval"], rec["data"], rec["draft"], rec["check"]))
+            c.execute("UPDATE questions SET status = 'reused' WHERE id = ?", (question_id,))
+            c.execute("INSERT INTO reuses (question_id, source_id) VALUES (?, ?)", (question_id, sid))
+            detail = {"source_id": sid, "approved_by": source["reviewer"], "approved_at": source["approved_at"],
+                      "match": "exact", "fingerprint_matched": True, "fingerprint": fingerprint,
+                      "writer_ran": False, "checker_ran": False}
+            c.execute("INSERT INTO audit_events (question_id, at, kind, detail) VALUES (?, ?, ?, ?)",
+                      (question_id, now(), "reused", json.dumps(detail, ensure_ascii=False)))
+            c.execute("INSERT INTO audit_events (question_id, at, kind, detail) VALUES (?, ?, ?, ?)",
+                      (question_id, now(), "delivered", json.dumps({"reused_from": sid})))
+        return {k: json.loads(rec[k]) for k in ("retrieval", "data", "draft", "check")}
+
+    def stop_reuse(self, question_id: str, reviewer: str, note: str = "") -> str:
+        """Stop reusing approved answers to this exact question. question_id is
+        an approved answer or an answer reused from one. Every approval of the
+        same question in the same knowledge base is stopped, so no older or
+        newer copy takes over; an approval given later is reusable again.
+        Returns the approved answer's id."""
+        if not reviewer.strip():
+            raise ReviewError("reviewer is required")
+        at = now()
+        with self._conn() as c:
+            c.execute("BEGIN IMMEDIATE")  # no approval lands between finding and stopping them
+            row = c.execute("SELECT status FROM questions WHERE id = ?", (question_id,)).fetchone()
+            if row is None:
+                raise KeyError(question_id)
+            src = c.execute("SELECT source_id FROM reuses WHERE question_id = ?", (question_id,)).fetchone()
+            sid = src["source_id"] if src else question_id
+            if not src and row["status"] != "approved":
+                raise ReviewError(f"only an approved or reused answer can stop being reused (status is {row['status']})")
+            k = c.execute("SELECT kb, key FROM reuse_keys WHERE question_id = ?", (sid,)).fetchone()
+            if k is None:
+                raise ReviewError("this answer is not one that can be reused")
+            ids = [r["question_id"] for r in c.execute(
+                "SELECT k.question_id FROM reuse_keys k JOIN questions q ON q.id = k.question_id "
+                "LEFT JOIN reuse_stops s ON s.source_id = k.question_id "
+                "WHERE k.kb = ? AND k.key = ? AND q.status = 'approved' AND s.source_id IS NULL",
+                (k["kb"], k["key"])).fetchall()]
+            if not ids:
+                raise ReviewError("reuse of this answer is already stopped")
+            for i in ids:
+                c.execute("INSERT INTO reuse_stops (source_id, reviewer, note, at) VALUES (?, ?, ?, ?)",
+                          (i, reviewer.strip(), note, at))
+            detail = json.dumps({"source_id": sid, "reviewer": reviewer.strip(), "note": note,
+                                 "asked_on": question_id, "approvals_stopped": sorted(ids)}, ensure_ascii=False)
+            for qid in dict.fromkeys((sid, question_id)):
+                c.execute("INSERT INTO audit_events (question_id, at, kind, detail) VALUES (?, ?, ?, ?)",
+                          (qid, at, "reuse_stopped", detail))
+        return sid
+
     # --- reads -------------------------------------------------------------
 
     def get(self, question_id: str) -> dict[str, Any] | None:
@@ -157,6 +277,10 @@ class Store:
             rev = c.execute("SELECT * FROM reviews WHERE question_id = ?", (question_id,)).fetchone()
             events = c.execute("SELECT at, kind, detail FROM audit_events WHERE question_id = ? ORDER BY id",
                                (question_id,)).fetchall()
+            src = c.execute("SELECT source_id FROM reuses WHERE question_id = ?", (question_id,)).fetchone()
+            sid = src["source_id"] if src else question_id
+            stop = c.execute("SELECT reviewer, note, at FROM reuse_stops WHERE source_id = ?", (sid,)).fetchone()
+            reusable = c.execute("SELECT 1 FROM reuse_keys WHERE question_id = ?", (sid,)).fetchone() is not None
         load = lambda key, default: json.loads(rec[key]) if rec else default  # noqa: E731
         return {
             "id": q["id"],
@@ -171,6 +295,9 @@ class Store:
             "review": ({"decision": rev["decision"], "reviewer": rev["reviewer"], "note": rev["note"], "at": rev["at"]}
                        if rev else None),
             "audit": [{"at": e["at"], "kind": e["kind"], "detail": json.loads(e["detail"])} for e in events],
+            "reused_from": src["source_id"] if src else None,
+            "reuse_stopped": {"reviewer": stop["reviewer"], "note": stop["note"], "at": stop["at"]} if stop else None,
+            "reusable": reusable,
         }
 
     def list(self) -> list[dict[str, Any]]:

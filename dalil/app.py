@@ -51,6 +51,11 @@ class QuestionIn(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
 
 
+class StopReuseIn(BaseModel):
+    reviewer: str = Field(min_length=1, max_length=200)
+    note: str = Field(default="", max_length=4000)
+
+
 class ReviewIn(BaseModel):
     decision: Literal["approve", "reject"]
     reviewer: str = Field(min_length=1, max_length=200)
@@ -278,6 +283,8 @@ def create_app(
             "id": rec["id"], "question": rec["question"], "flags": rec["flags"], "status": rec["status"],
             "created_at": rec["created_at"], "retrieval": retrieval, "data": data, "check": check,
             "review": rec["review"], "audit": rec["audit"], "knowledge_base": kb.id,
+            "reused_from": rec.get("reused_from"), "reuse_stopped": rec.get("reuse_stopped"),
+            "reusable": rec.get("reusable", False),
         }
 
     @app.post("/api/questions")
@@ -310,6 +317,21 @@ def create_app(
         except ReviewError as e:
             raise HTTPException(409, str(e)) from None
         remember_review(kb, qid, body.decision, reviewer, note)
+        return detail(qid)
+
+    @app.post("/api/questions/{qid}/stop-reuse")
+    def stop_reuse(qid: str, body: StopReuseIn) -> dict[str, Any]:
+        """Stop reusing an approved answer, from the answer itself or from one
+        reused from it. The same question then waits for a reviewer again."""
+        kb = lib.for_question(qid)
+        reviewer, _ = kb.pipeline.screener.redact(redact(body.reviewer)[0])
+        note, _ = kb.pipeline.screener.redact(redact(body.note)[0])
+        try:
+            kb.pipeline.store.stop_reuse(qid, reviewer, note)
+        except KeyError:
+            raise HTTPException(404, "no such question") from None
+        except ReviewError as e:
+            raise HTTPException(409, str(e)) from None
         return detail(qid)
 
     def remember_review(kb: KnowledgeBase, qid: str, decision: str, reviewer: str, note: str) -> None:
@@ -377,7 +399,7 @@ def create_app(
         zetaris = bool(zetaris_probe()) if zetaris_probe is not None else (
             source["connected"] and source["kind"] == datasource.KIND_ZETARIS)
         return {"ok": True, "zetaris": zetaris, "data_source": source, "passages": len(pipeline.passages),
-                "knowledge_base": kb.summary(),
+                "knowledge_base": kb.summary(), "review_mode": pipeline.review_mode,
                 "memory": bool(memory), "memories": (memory or {}).get("memories", 0)}
 
     @app.get("/api/knowledge-bases")

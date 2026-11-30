@@ -55,7 +55,7 @@ def test_detail_shape(client):
     qid = ask(client, "How many Emirates ID cards are renewed in a year, and how early can I renew mine?")["id"]
     d = client.get(f"/api/questions/{qid}").json()
     assert set(d) == {"id", "question", "flags", "status", "created_at", "retrieval", "data", "check", "review", "audit",
-                      "knowledge_base"}
+                      "knowledge_base", "reused_from", "reuse_stopped", "reusable"}
     assert set(d["retrieval"][0]) == {"passage_id", "doc_id", "title", "page", "score", "heading", "text", "start", "end"}
     assert d["retrieval"][0]["title"] == "Renewing a card"
     assert set(d["data"][0]) == {"table", "sql", "rows", "note", "source", "source_label"}
@@ -126,7 +126,8 @@ def test_health(client):
         "ok": True, "zetaris": True, "passages": len(PASSAGES), "memory": False, "memories": 0,
         "data_source": {"connected": True, "kind": "zetaris", "label": "Open data: Zetaris", "tables": []},
         "knowledge_base": {"id": "default", "name": "Knowledge base", "country": "",
-                           "documents": len(DOCUMENTS), "passages": len(PASSAGES)}}
+                           "documents": len(DOCUMENTS), "passages": len(PASSAGES)},
+        "review_mode": {"reuse_approved": False, "label": "Review mode: every answer is reviewed"}}
 
 
 def test_empty_question_rejected(client):

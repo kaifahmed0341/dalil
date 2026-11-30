@@ -17,3 +17,11 @@ Captured on 25 November 2026 with headless Chromium (Playwright) at 1440 by 900,
 | The knowledge base switched to the UK base, answering from a GOV.UK guide | | `after/uk-knowledge-base.jpg` |
 
 The scripts that took the full set, all seven ITU scenarios included, are kept outside the repository with the demo kit.
+
+## Review modes, 30 November 2026
+
+Taken the same way, on this laptop, each app on its own empty store. Before is main (`eaadb76`) after one approval of the data-protection question. After is this branch with `DALIL_REUSE_APPROVED=1`: the same question approved, then asked again and answered from that approval.
+
+| State | Before | After |
+|---|---|---|
+| The review-mode line under the data source, and a reused answer: the line naming the approval, the strip marking the searcher, writer and checker as not run, and the button that stops the reuse | `reuse/before-review-mode.jpg` | `reuse/after-reused-answer.jpg` |

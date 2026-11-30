@@ -19,12 +19,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from dalil import lang, safety
+from dalil import lang, reuse, safety
 from dalil.draft import (FEE_CAVEAT, LAW_CAVEAT, WEAK_REFUSAL, Drafter, ExtractiveDrafter, caveat, data_claims,
                          refusal)
 from dalil.opendata import RULES, DataResult, match_rules, run_rules
 from dalil.retrieve import Hit, Searcher, make_retriever, tokenize
-from dalil.store import Store
+from dalil.store import ReviewError, Store
 from dalil.hmem import Guidance, guidance
 from dalil.laws import is_scope_question, law_refs, scope_passages
 from dalil.subjects import names_subject, subject_docs, title_terms
@@ -135,7 +135,8 @@ class Pipeline:
                  drafter: Drafter | None = None,
                  zetaris_factory: Callable[[], Any] | None = default_data_source, k: int = K,
                  memory: Any = None, screener: safety.Screener | None = None,
-                 rules: tuple[Any, ...] = RULES, manifest: Path | str | None = None, redraft: bool = True):
+                 rules: tuple[Any, ...] = RULES, manifest: Path | str | None = None, redraft: bool = True,
+                 reuse_approved: bool | None = None, kb_id: str = "default", fingerprint: str | None = None):
         self.store = store
         self.retriever = retriever
         self.passages = passages
@@ -157,11 +158,48 @@ class Pipeline:
         self.redraft = redraft
         self.titles = document_titles(manifest)
         self.laws = manifest_laws(manifest)
+        # Reuse of approved answers (dalil/reuse.py): off unless asked for; from_build
+        # reads DALIL_REUSE_APPROVED. The knowledge base's fingerprint is taken once,
+        # when its files are loaded (at start, or on the first switch to it), so it
+        # always describes the passages this pipeline holds; with none, nothing is reused.
+        self.reuse_approved = bool(reuse_approved)
+        self.kb_id = kb_id
+        self.fingerprint = fingerprint
+        self._kb_files: tuple[Any, Any, Any] | None = None
+        self._documents_hash: str | None = None
+
+    @property
+    def _hashed_open_data(self) -> bool:
+        """Whether the fingerprint covers an open-data folder."""
+        return bool(self._kb_files and self._kb_files[2])
 
     @classmethod
     def from_build(cls, store: Store | None = None, passages_path: Path | str = DEFAULT_PASSAGES,
-                   **kwargs: Any) -> "Pipeline":
-        return cls(store or Store(), make_retriever(passages_path), load_passages(passages_path), **kwargs)
+                   open_data_dir: Path | str | None = None, **kwargs: Any) -> "Pipeline":
+        kwargs.setdefault("reuse_approved", reuse.enabled())
+        if open_data_dir is None and kwargs.get("zetaris_factory", default_data_source) is default_data_source:
+            from dalil import datasource  # the folder the default local source reads
+            open_data_dir = datasource.open_data_dir()
+        p = cls(store or Store(), make_retriever(passages_path), load_passages(passages_path), **kwargs)
+        p._kb_files = (kwargs.get("manifest"), passages_path, open_data_dir)
+        p.refresh_fingerprint()
+        return p
+
+    def refresh_fingerprint(self, open_data_only: bool = False) -> None:
+        """Hash the knowledge base's files, when reuse is on: the documents and
+        passages once, when the pipeline loads them, and the open-data files
+        again each time the open-data source loads them. Never per question."""
+        if not self.reuse_approved or self._kb_files is None:
+            return
+        manifest, passages, open_data_dir = self._kb_files
+        if not open_data_only or self._documents_hash is None:
+            self._documents_hash = reuse.documents_hash(manifest, passages)
+        self.fingerprint = reuse.combine(self._documents_hash, reuse.open_data_hash(open_data_dir))
+
+    @property
+    def review_mode(self) -> dict[str, Any]:
+        return {"reuse_approved": self.reuse_approved,
+                "label": reuse.LABEL_ON if self.reuse_approved else reuse.LABEL_OFF}
 
     @classmethod
     def from_profile(cls, profile: Any, store: Store | None = None, **kwargs: Any) -> "Pipeline":
@@ -184,7 +222,9 @@ class Pipeline:
         kwargs.setdefault("screener", profile.screener)
         kwargs.setdefault("rules", RULES if profile.open_data_rules else ())
         kwargs.setdefault("manifest", profile.manifest)
-        return cls.from_build(store or Store(profile.store), passages_path=profile.passages, **kwargs)
+        kwargs.setdefault("kb_id", profile.id)
+        return cls.from_build(store or Store(profile.store), passages_path=profile.passages,
+                              open_data_dir=profile.open_data_dir, **kwargs)
 
     def data_source(self) -> tuple[Any, str]:
         """The open-data source and "", or None and why it is unavailable."""
@@ -200,6 +240,8 @@ class Pipeline:
         except Exception as e:  # neither source puts credentials in its messages
             return None, f"Open data source unreachable; lookup skipped ({type(e).__name__}: {str(e)[:160]})"
         self._zetaris = source
+        # The local database has just read the open-data files: hash what it read.
+        self.refresh_fingerprint(open_data_only=True)
         return source, ""
 
     # The old name, for callers written before the local database existed.
@@ -388,6 +430,20 @@ class Pipeline:
         # From here on only the redacted text exists.
         qid = self.store.create_question(screened.redacted_question, screened.flags)
         self.store.event(qid, "screened", {"flags": screened.flags})
+        if self.reuse_approved:
+            try:
+                # Nothing is written until the copy commits, so a failure here
+                # leaves the question free to take the normal path.
+                copied = self._reuse(qid, screened)
+            except ReviewError as e:  # the approval changed after the lookup, e.g. a reviewer stopped it
+                self.store.event(qid, "reuse_skipped", {"why": str(e)})
+                copied = None
+            except Exception as e:  # never let reuse stop the normal path
+                self.store.event(qid, "reuse_skipped", {"why": f"reuse check failed ({type(e).__name__})"})
+                copied = None
+            if copied is not None:  # delivered: never fall back after this
+                return Record(qid, screened.redacted_question, screened.flags, "reused", copied["retrieval"],
+                              copied["data"], copied["draft"], copied["check"])
         try:
             return self._answer(qid, screened)
         except Exception as e:
@@ -395,6 +451,59 @@ class Pipeline:
             self.store.save_record(qid, [], [], [], {"status": "held", "answer": "", "sentences": []}, "held")
             self.store.event(qid, "queued", {"status": "held"})
             return Record(qid, screened.redacted_question, screened.flags, "held")
+
+    @staticmethod
+    def _reusable_question(screened: safety.ScreenResult) -> str:
+        """Why this question may never be reused, or "" when it may."""
+        if screened.has_personal_data:
+            return "personal data was removed from the question"
+        if screened.is_rule_evasion or screened.is_vague:
+            return "the question gets a fixed reply"
+        return ""
+
+    def _reuse(self, qid: str, screened: safety.ScreenResult) -> dict[str, Any] | None:
+        """Answer from an earlier approval of the same question and return the
+        copied record, or log why not and return None for the normal path."""
+        q = screened.redacted_question
+        why = self._reusable_question(screened)
+        found = None
+        if not why and not self.fingerprint:
+            why = "no knowledge-base fingerprint"
+        if not why and not reuse.key(q):
+            why = "the question has no words"
+        if not why:
+            found = self.store.reusable(self.kb_id, reuse.key(q))
+            if found is None:
+                why = "no reviewed answer to this exact question"
+            elif found["decision"] != "approve":
+                why = "the newest review of this question rejected it"
+            elif found["stopped"]:
+                why = "a reviewer stopped the reuse of the approved answer"
+            elif found["language"] != lang.language(q):
+                why = "the approved answer is in another language"
+            elif found["fingerprint"] != self.fingerprint:
+                why = "the knowledge base changed since the approval"
+        if why:
+            self.store.event(qid, "reuse_skipped", {"why": why, **({"source_id": found["source_id"]} if found else {})})
+            return None
+        return self.store.reuse(qid, found, self.fingerprint)
+
+    def _mark_reusable(self, qid: str, q: str, screened: safety.ScreenResult, status: str,
+                       check: dict[str, Any], data: list[dict[str, Any]]) -> None:
+        """Record a sourced answer as reusable once approved. Fixed replies, held
+        answers and answers with open data from a live service are never
+        reused: the fingerprint covers only local files. A failure here is
+        logged and never changes the answer."""
+        try:
+            if not self.fingerprint or status != "awaiting_review" or self._reusable_question(screened) \
+                    or not reuse.key(q) \
+                    or any(s.get("kept") and s.get("kind") == "refusal" for s in check.get("sentences") or []) \
+                    or any(d.get("rows") and (d.get("source") != "local" or not self._hashed_open_data)
+                           for d in data):
+                return
+            self.store.mark_reusable(qid, self.kb_id, reuse.key(q), lang.language(q), self.fingerprint)
+        except Exception as e:
+            self.store.event(qid, "reuse_skipped", {"why": f"could not record for reuse ({type(e).__name__})"})
 
     def _answer(self, qid: str, screened: safety.ScreenResult) -> Record:
         q = screened.redacted_question
@@ -537,6 +646,8 @@ class Pipeline:
         retrieval = [asdict(h) for h in hits]
         data_dicts = [d.to_dict() for d in data]
         self.store.save_record(qid, retrieval, data_dicts, draft, check, status)
+        if self.reuse_approved:
+            self._mark_reusable(qid, q, screened, status, check, data_dicts)
         self.store.event(qid, "queued", {"status": status})
         return Record(qid, q, screened.flags, status, retrieval, data_dicts, draft, check)
 
