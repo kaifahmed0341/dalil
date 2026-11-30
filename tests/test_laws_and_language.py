@@ -1019,3 +1019,23 @@ def test_a_titled_law_does_not_back_a_reversed_english_version():
         "citations": [{"passage_id": TITLED["passage_id"], "quote": TITLED["text"]}]})
     assert not check.kept
     assert any("negation" in r for r in check.reasons), check.reasons
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("قانون رقم (26) من 2007 ينظم العلاقة بين المالك والمستأجر في دبي.", {"26", "2007"}),
+    ("بموجب القانون رقم 26 من 2007، يجب تحديد الإيجار.", {"26", "2007"}),
+    ("يجب دفع الإيجار من 2007 حتى اليوم.", set()),
+])
+def test_an_arabic_law_year_after_its_number_names_the_law(text, expected):
+    from dalil.verify import law_numbers
+    assert law_numbers(text) == expected
+
+
+def test_an_arabic_law_named_by_number_and_year_is_backed_by_the_title():
+    p = passage("sample-rent-law:p4:1", "Landlord and Tenant must specify the Rent in the Lease Contract.", kind="pdf")
+    v = Verifier({p["passage_id"]: p}, titles={"sample-rent-law": "Law No. (26) of 2007 Regulating Rent"},
+                 similarity=lambda c, w: [0.9 for _ in w])
+    check = v.check_sentence({"text": "قانون رقم (26) من 2007: يجب تحديد الإيجار في عقد الإيجار.",
+                              "text_en": "Under Law No. (26) of 2007, the Rent must be specified in the Lease Contract.",
+                              "citations": [{"passage_id": p["passage_id"], "quote": p["text"]}]})
+    assert check.kept, check.reasons

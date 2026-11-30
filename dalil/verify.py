@@ -159,7 +159,9 @@ def numbers(text: str) -> set[str]:
 
 _LAW_NUMBER = re.compile(
     r"\b(?:No\.?|Number|Law|Decree)\s*\(?(\d+)\)?|\b(?:of|in)\s+((?:19|20)\d\d)\b"
-    r"|رقم\s*\(?\s*(\d+)\s*\)?|(?:لسنة|لعام|عام|سنة)\s*\(?\s*((?:19|20)\d\d)", re.IGNORECASE)
+    r"|رقم\s*\(?\s*(\d+)(?:\s*\))?|(?:لسنة|لعام|عام|سنة)\s*\(?\s*((?:19|20)\d\d)"
+    # "رقم (26) من 2007": a year right after a law's number, as in "No. 26 of 2007".
+    r"|(?<=[)\d])\s*من\s+\(?\s*((?:19|20)\d\d)", re.IGNORECASE)
 
 
 def law_numbers(text: str) -> set[str]:
