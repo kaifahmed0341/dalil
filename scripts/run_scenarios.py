@@ -70,6 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     profile = kb.load(args.kb or kb.active_id())
     if not args.extractive:
         drafter.primary.audience = profile.audience
+        drafter.primary.manifest, drafter.primary.documents = profile.manifest, profile.documents
     pipeline = Pipeline.from_profile(profile, store, drafter=drafter, memory=LocalMemory())
     source, why = pipeline.data_source()
     print(f"{spec.name}: knowledge base {profile.id} ({len(pipeline.passages)} passages); "

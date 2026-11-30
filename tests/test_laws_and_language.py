@@ -345,7 +345,7 @@ def test_running_headers_are_not_offered_as_sentences(tmp_path, monkeypatch):
              for n in range(1, 6)]
     docs = tmp_path / "documents.jsonl"
     docs.write_text(_json.dumps({"doc_id": "sample-records-law", "kind": "pdf", "pages": pages}) + "\n")
-    monkeypatch.setattr(draft_mod, "running_lines", lambda: draft_mod._running_from(docs))
+    monkeypatch.setattr(draft_mod, "running_lines", lambda documents=None: draft_mod._running_from(docs))
     found = draft_mod._running_from(docs)["sample-records-law"]
     assert "Sample Records Law of the Federation" in found
     text = pages[1]["text"]
@@ -1039,3 +1039,14 @@ def test_an_arabic_law_named_by_number_and_year_is_backed_by_the_title():
                               "text_en": "Under Law No. (26) of 2007, the Rent must be specified in the Lease Contract.",
                               "citations": [{"passage_id": p["passage_id"], "quote": p["text"]}]})
     assert check.kept, check.reasons
+
+
+def test_the_writer_reads_titles_and_laws_from_its_own_knowledge_base():
+    from dalil import draft as draft_mod
+    from dalil.corpus import REPO_ROOT
+    uk = REPO_ROOT / "kb" / "uk" / "MANIFEST.csv"
+    uae_titles, uk_titles = draft_mod.doc_titles(), draft_mod.doc_titles(uk)
+    assert uk_titles and not set(uk_titles) & set(uae_titles)
+    assert draft_mod.law_docs(uk) <= set(uk_titles)
+    d = draft_mod.LLMDrafter(manifest=uk)
+    assert d.manifest == uk and d.documents is None

@@ -198,12 +198,13 @@ def _clean_claim(text: str) -> str:
 
 
 @functools.cache
-def law_docs() -> frozenset[str]:
-    """doc_ids of the numbered laws in the manifest."""
-    from dalil.corpus import load_manifest
+def law_docs(manifest: Path | None = None) -> frozenset[str]:
+    """doc_ids of the numbered laws in the manifest: the knowledge base's own,
+    or the UAE one by default."""
+    from dalil.corpus import DEFAULT_MANIFEST, load_manifest
     from dalil.laws import law_refs
     try:
-        return frozenset(law_refs(load_manifest()))
+        return frozenset(law_refs(load_manifest(manifest or DEFAULT_MANIFEST)))
     except Exception:
         return frozenset()
 
@@ -271,10 +272,11 @@ def _line_key(line: str) -> str:
 
 
 @functools.cache
-def running_lines() -> dict[str, frozenset[str]]:
-    """running_lines from build/documents.jsonl, read once."""
+def running_lines(documents: Path | None = None) -> dict[str, frozenset[str]]:
+    """running_lines from the knowledge base's documents.jsonl (by default
+    the UAE one, build/documents.jsonl), read once per file."""
     from dalil.corpus import REPO_ROOT
-    return _running_from(REPO_ROOT / "build" / "documents.jsonl")
+    return _running_from(documents or REPO_ROOT / "build" / "documents.jsonl")
 
 
 def _running_from(file: Path) -> dict[str, frozenset[str]]:
@@ -302,12 +304,14 @@ def _running_from(file: Path) -> dict[str, frozenset[str]]:
 
 
 @functools.cache
-def doc_titles() -> dict[str, str]:
-    """doc_id -> title from the manifest, for the writer's passage headers."""
-    from dalil.corpus import doc_id, load_manifest
+def doc_titles(manifest: Path | None = None) -> dict[str, str]:
+    """doc_id -> title from the manifest (the knowledge base's own, or the
+    UAE one by default), for the writer's passage headers."""
+    from dalil.corpus import DEFAULT_MANIFEST, doc_id, load_manifest
     try:
         from dalil.laws import _plain
-        return {doc_id(r["file"]): " ".join(_plain(r.get("title", "")).split()) for r in load_manifest()}
+        return {doc_id(r["file"]): " ".join(_plain(r.get("title", "")).split())
+                for r in load_manifest(manifest or DEFAULT_MANIFEST)}
     except Exception:
         return {}
 
@@ -484,9 +488,13 @@ class LLMDrafter:
 
     def __init__(self, url: str | None = None, model: str | None = None, api_key: str | None = None,
                  timeout: float = 180.0, max_tokens: int = 700, max_passage_chars: int = 1200,
-                 audience: str = "UAE residents"):
+                 audience: str = "UAE residents", manifest: Path | None = None, documents: Path | None = None):
         # Who asks, as the knowledge-base profile names them (dalil/kb.py).
         self.audience = audience
+        # The knowledge base's manifest and documents.jsonl, for titles, laws
+        # and page headers; None means the UAE files.
+        self.manifest = manifest
+        self.documents = documents
         self.url = (url or os.environ.get("DALIL_LLM_URL") or "http://127.0.0.1:8790/v1").rstrip("/")
         self.model = model or os.environ.get("DALIL_LLM_MODEL") or "nemotron"
         self.api_key = api_key if api_key is not None else os.environ.get("DALIL_LLM_KEY")
@@ -505,7 +513,7 @@ class LLMDrafter:
         Sentences under MIN_QUOTE_WORDS words cannot back a claim and are left out.
         """
         out: dict[str, tuple[str, str]] = {}
-        running = running_lines()
+        running = running_lines(self.documents)
         for h in sorted(hits, key=lambda h: not _is_scope(h)) if scope_first else hits:
             used = 0
             furniture = running.get(h.doc_id, frozenset())
@@ -537,7 +545,7 @@ class LLMDrafter:
         if scope:
             rule_list.append(self.SCOPE_RULE)
         from dalil.subjects import subject_docs
-        titles = doc_titles()
+        titles = doc_titles(self.manifest)
         subjects = subject_docs(question, titles)
         if subjects:
             names = ", ".join(sorted({titles[d] for d in subjects}))
@@ -561,7 +569,7 @@ class LLMDrafter:
                 head = f" | {h.heading}" if h.heading else ""
                 title = f" | {titles[h.doc_id]}" if titles.get(h.doc_id) else ""
                 mark = " [scope]" if scope and _is_scope(h) else ""
-                if subjects and h.doc_id not in subjects and h.doc_id not in law_docs():
+                if subjects and h.doc_id not in subjects and h.doc_id not in law_docs(self.manifest):
                     mark += " [other subject]"
                 parts.append(f"Passage {h.passage_id}{head}{title}{mark}")
                 parts += by_passage[h.passage_id]

@@ -407,7 +407,8 @@ def build_knowledge_base(profile: Any) -> KnowledgeBase:
     """Load one profile (dalil.kb.Profile) the way the reviewer screen uses it."""
     # The model drafts when it answers; otherwise the extractive drafter does,
     # and the audit trail records which one ran and why.
-    drafter = FallbackDrafter(LLMDrafter(audience=profile.audience), ExtractiveDrafter())
+    drafter = FallbackDrafter(LLMDrafter(audience=profile.audience, manifest=profile.manifest,
+                                                documents=profile.documents), ExtractiveDrafter())
     memory = HMem() if profile.review_memory else None
     pipeline = Pipeline.from_profile(profile, memory=memory, drafter=drafter)
     corpus = profile.corpus_dir or resolve_corpus_dir()
