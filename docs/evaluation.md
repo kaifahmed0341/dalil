@@ -93,6 +93,31 @@ The rehearsal of 25 November at `20f484a` found that the checker let "Golden vis
 
 c39 keeps no claim in about four runs of ten, as above. Arabic S2 step 1 answers about the Emirates ID page, since no source can say whether one resident's visa is still valid; the warning points to the official channels.
 
+## Reuse of approved answers, 30 November 2026
+
+Measured on the same laptop and model servers, on the code of commit `e355e5c`, against `eaadb76` (main) for the mode-off comparison. Each mode-on run started from an empty store; the review memory was off. The script is `scripts/measure_reuse.py`.
+
+**Reuse off, the default.** Nothing a resident or reviewer sees changes.
+
+- Tests: 489 passed and 1 skipped: the 472 from before, unchanged except that two tests that pin the app's response now also expect the new `review_mode`, `reused_from` and `reuse_stopped` fields, plus 17 new tests.
+- Seven ITU scenarios, once each: English 10 of 10 steps, Arabic 10 of 10 steps.
+- The ten questions on the live-demo card (the UK question and nine UAE ones), once each on main and once on this code: all ten waited for a reviewer on both, with nothing held. Kept sentences were the same on nine; the Golden Visa family question kept 4 here and 1 on main, which is the writer's run-to-run variation. A question with reuse off never records a reuse step.
+
+**Reuse on, 5 runs.**
+
+| | Result |
+|---|---|
+| Data-protection question approved, then asked again word for word, English | reused 5 of 5, the same sentences and citations as the approved answer 5 of 5 |
+| Same, Arabic, the video's wording | reused 5 of 5, identical 5 of 5 |
+| Seconds to answer the repeat | under 0.01 in every run; the first answer took 6.7 to 8.0 seconds in English and 5.3 to 17.2 in Arabic |
+| Family-members answer approved, then "Can a Golden Visa holder sponsor their parents?" | not reused 5 of 5: no reviewed answer to that exact question |
+| Emirates ID question approved, then repeated | not reused 5 of 5: personal data was removed from it |
+| Resign question rejected, then repeated | not reused 5 of 5: the newest review rejected it |
+| UK base asked the approved UAE data-protection question, same store | not reused 5 of 5 |
+| Reuse of the English answer stopped, then the question asked again | normal path 5 of 5, waiting for a reviewer |
+
+A reused answer's audit trail holds three steps: the screener, one reuse event and the delivery. The reuse event names the approved answer, who approved it and when, that the match was exact and that the knowledge-base fingerprint matched, and says the writer and checker did not run. The screen shows "Approved earlier by Reviewer One on 30 Nov, 23:05. Sources unchanged." (`docs/screenshots/reuse/after-reused-answer.jpg`).
+
 ## Earlier measurements
 
 
