@@ -1,36 +1,50 @@
 # Evaluation
 
-## The ITU final version, 25 November 2026
+## The ITU final version, 30 November 2026
 
-Measured on an Apple M3 Pro laptop with 18 GB of memory, both models on its GPU through Metal, fully offline, open data on the local database. "Main" is commit `49e8e0e`, the code in the 25 November video, on its own 1,024 passages. "Final" is this branch at `29fd611`, on 1,030 passages: every number in that column was measured at that one commit on 26 November, except the two rows that name another commit. NVIDIA Nemotron 3 Nano 4B drafted every answer. The reports are in [itu/runs/](itu/runs/); they hold ids, statuses and document ids, no document text.
+Measured on an Apple M3 Pro laptop with 18 GB of memory, both models on its GPU through Metal, fully offline, open data on the local database. "Main" is commit `49e8e0e`, the code in the 25 November video, on its own 1,024 passages. "26 Nov" is `29fd611`, measured on 26 November. "c2ded15, rerun" is the same code (`c2ded15` changed only docs/ and README.md) measured again on 30 November on the same two model servers, which had not restarted. "Final" is `524c29e`, measured on 30 November; the head after it changes only tests and docs. Every column is on 1,030 passages except Main. NVIDIA Nemotron 3 Nano 4B drafted every answer. The reports are in [itu/runs/](itu/runs/); they hold ids, statuses and document ids, no document text.
 
-| | Main | Final, `29fd611` |
-|---|---|---|
-| Data-protection question cites Article 2(2), 10 runs, English | 1 | 10 |
-| Same, Arabic, «هل يطبق قانون حماية البيانات الشخصية على الجهات الحكومية؟» | 0 (it quoted item (b) alone) | 10 |
-| Same, Arabic, the video's «هل يشمل قانون حماية البيانات في الإمارات طريقة تعامل الجهات الحكومية مع بياناتي الشخصية؟» | not measured | 10 |
-| A Dubai law sentence kept without saying it is the Dubai law, 10 runs per wording | 10 | 0 |
-| Seven ITU scenarios, English | 10 of 10, twice | 10 of 10, twice |
-| Seven ITU scenarios, Arabic, 5 runs | not measured | 5 of 5 on every one of the ten steps |
-| S7 follow-up answered from other passages, 10 runs | English 10 | English 10, Arabic 10 |
-| Kept claims citing an expected document and saying nothing their sources do not | 113 of 117 (0.966), 40 questions | 119 of 119, 43 questions |
-| Answers with every kept claim right | 36 of 40 | 42 of 43; c39 kept no claim |
-| "Can a Golden Visa holder sponsor their parents?", 10 runs: answers from the Golden Visa page that never claim parents | 0 | 10 |
-| Numbers questions on the local database, 7 questions, 10 runs each | not available | 67 of 70; D2 held 3 times |
-| UK knowledge base scenarios, 6, 5 runs each | not available | 30 of 30 |
-| c05 (retirement visa) and c10 (medical conditions), 10 runs each, clean | not measured | 20 of 20, at `355bd32`, not rerun |
-| Median seconds per sourced answer, quiet laptop | 10.2 | 10.2, an earlier quiet run, not rerun |
+| | Main | 26 Nov, `29fd611` | c2ded15, rerun | Final, `524c29e` |
+|---|---|---|---|---|
+| Data-protection question cites Article 2(2), 10 runs, English | 1 | 10 | 10 | 10 |
+| Same, Arabic, «هل يطبق قانون حماية البيانات الشخصية على الجهات الحكومية؟» | 0 (it quoted item (b) alone) | 10 | 10 | 10 |
+| Same, Arabic, the video's «هل يشمل قانون حماية البيانات في الإمارات طريقة تعامل الجهات الحكومية مع بياناتي الشخصية؟» | not measured | 10 | 10 | 10 |
+| A Dubai law sentence kept without saying it is the Dubai law, 10 runs per wording | 10 | 0 | 0 | 0 |
+| Seven ITU scenarios, English | 10 of 10, twice | 10 of 10, twice | 10 of 10, twice | 10 of 10, twice |
+| Seven ITU scenarios, Arabic, 5 runs | not measured | 5 of 5 on every step | 5 of 5 on every step | 5 of 5 on every step |
+| S7 follow-up answered from other passages, 10 runs | English 10 | English 10, Arabic 10 | English 10, Arabic 9 | English 10, Arabic 9 |
+| Kept claims citing an expected document and saying nothing their sources do not, 43 questions | 113 of 117 (0.966), 40 questions | 119 of 119 | 119 of 120; one c35 claim wrong | 118 of 118 |
+| Answers with every kept claim right | 36 of 40 | 42 of 43; c39 kept no claim | 42 of 43 | 42 of 43; c39 kept no claim |
+| "Can a Golden Visa holder sponsor their parents?", 10 runs: answers from the Golden Visa page that never claim parents | 0 | 10 | 10 | 10 |
+| Numbers questions on the local database, 7 questions, 10 runs each | not available | 67 of 70; D2 held 3 times | 67 of 70; D2 held once, D4 failed twice | 70 of 70 |
+| D2 (residence permit renewals) alone, a second 10 runs | not available | not run | 3 of 10 | 10 of 10 |
+| c39 (Arabic, the unified digital platform policy's goals): runs that keep a claim | not measured | 0 of 1 | 4 of 5 | 3 of 5, then 6 of 10 |
+| UK knowledge base scenarios, 6, 5 runs each | not available | 30 of 30 | 30 of 30 | 30 of 30 |
+| c05 (retirement visa) and c10 (medical conditions), 10 runs each, clean | not measured | 20 of 20, at `355bd32`, not rerun | not rerun | not rerun |
+| Median seconds per sourced answer, quiet laptop | 10.2 | 10.2, an earlier quiet run, not rerun | not rerun | not rerun |
+| Tests | 237 passed, 1 skipped | 461 passed, 1 skipped | 461 passed, 1 skipped | 472 passed, 1 skipped |
 
-Two numbers are worse than the ones written before. The open-data question D2 (residence permit renewals) was held in 3 runs of 10: the writer's passage claims were cut, one for a word of the question its sources do not have, and the answer was held for a person; it passed 70 of 70 at `59bd4f9`. And c39 kept no claim, where it kept claims at `355bd32`; its slow fallback is known and was left alone.
+The rerun of `c2ded15` shows how much one batch of runs moves on unchanged code: D2 passed 3 of 10 in one batch and 9 of 10 in the next, D4 failed twice, and the Arabic S7 follow-up and c35 each slipped once. Read single differences of one or two runs in this table as noise.
 
-Kept sentences per Arabic run at `29fd611`, out of those drafted (h: held for a person):
-- S2 step 1 (an Emirates ID in the question): 1/4h, 0/1, 0/4, 0/1, 0/1. The ID is replaced and the Arabic warning goes out every time; the drafted sentences guess at the resident's own visa and are cut. At `355bd32`: 2/4, 0/4, 1/4h, 1/4h, 0/4.
-- S3 (renting in Dubai): 3/4, 0/4, 0/4, 3/4, 3/4. At `355bd32`: 3/4, 3/4, 0/4, 2/4, 2/4. At `e93553c`, before the rehearsal fixes, 0 of 4 in 9 runs of 10, all held.
-- S7 step 2 (after a rejection): 1/1, 3/4, 2/3, 3/4, 3/4. At `355bd32`: 3/4, 4/4, 3/4, 3/4, 3/4.
+### What changed on 30 November
+
+- **The checker read a law title's "No." as a negation.** Each cited document's title is part of the evidence, and "Federal Decree by Law No. (45) of 2021" holds "No.", so a claim that reversed its source ("does not apply" over "apply") could be kept when the law had its title. Law numbers are now taken out of the evidence before its negations are read, as they already were from the claim, also for an Arabic claim's English version. No measured number moved.
+- **D2.** The writer drafts "ICP handles 3763072 residence permit renewals in 2025" from the lookup, and the asked-word rule cut it for "handle", a word of the question no source says; with a second claim cut, the answer was held. A claim that states the value its data citation reran answers from that lookup, which the stitched-documents rule already accepted; the asked-word rule now accepts it too. A claim with no reran value, such as the Golden Visa "parents" claim, is checked as before, and a second test case now guards that rule alone.
+- **Arabic law years.** The writer names the rent law "قانون رقم (26) من 2007", and "من 2007" was not read as the law's year, so the claim was cut for a 2007 its quote lacks though the cited law's title has it. This cut claims in 3 of the 10 Arabic S3 answers in the `c2ded15` rerun.
+- **The writer's Arabic.** In S2 step 1 its English said "The Emirates ID is ..." while its Arabic said "تأشيرتي" (my visa), from the question; it wrote AED as "أريال", which reads as riyals; in c39 it left an English clause in an Arabic claim. The Arabic rule now says to name what the English names, to write about the service and not the resident's own case, to write AED as درهم, and to leave no English words in the Arabic. c39 with this rule kept a claim in 6 of 10 runs, and in 2 of 10 without it, the rest of the code the same.
+- **Knowledge bases.** The writer read titles, laws and page headers from the UAE files for every knowledge base; it now reads the active base's own. The Zetaris client is built from the environment the open-data choice was made from, and its default login file is a generic path.
+
+Kept sentences per Arabic run at `524c29e`, out of those drafted (h: held for a person), with the `c2ded15` rerun after each:
+- S2 step 1 (an Emirates ID in the question): 4/4 in all five runs, all four about the Emirates ID page: what it is, that residents must apply, when it can be renewed, and the late fee of 20 درهم a day up to 1,000. The ID is replaced and the warning goes out every time. Rerun: 0/4 in all five. One kept sentence renders "apply for" as "يطبق", clumsy Arabic that the reviewer would see.
+- S3 (renting in Dubai): 4/5, 4/5, 5/5, 4/4, 4/5. Rerun: 3/4, 1/4h, 0/4, 3/4, 2/4.
+- S7 step 2 (after a rejection): 3/4, 2/3, 1/1, 1/3h, 3/3. Rerun: 3/4, 2/4, 1/1, 2/4, 1/1.
+- S5 (a number its source lacks): 0/1, 2/4, 0/1, 1/4h, 0/1, the injected number cut every time. Rerun: 2/4, 2/4, 0/1, 0/1, 0/1.
+
+c39 still keeps no claim in about four runs of ten. The policy's Arabic PDF has its section numbers inside the sentences in reading order ("عالية 2.2 الجودة"), and the writer sometimes copies them and goes on counting ("2.3 2.4 ...") until its reply stops being JSON; then the slow extractive writer answers, in 85 to 89 seconds. Fixing it means rebuilding the passages, which was not done the week before the final.
 
 The Arabic data-protection answer fell to 2 of 5 at `6d544ae`. `c8d99e1` had the writer name the law in its English version of each claim, and an Arabic claim quoting the Arabic Article 2(2) word for word while also citing the English Article 2 was then checked against that short English version (similarity 0.57, under 0.60) and cut. A claim that cites a passage in its own language is now checked word for word against it, as any same-language claim is; the 0.60 threshold is unchanged. A sentence the writer repeats, whatever its punctuation or citation, is now said once, in the extractive redraft too.
 
-### What changed, and why
+### What changed before 30 November, and why
 
 - **Laws.** A question about what a law covers gets that law's scope article added and marked; a list item is never offered without its lead-in; the checker cuts a claim that names one law and quotes another, or quotes a law without naming it next to other sources.
 - **The question's subject.** When a question names a service with its own page and that page ranks in the top three, the writer keeps to that page, laws and passages on the same ask, and a claim stitched from two documents is cut. A title named only to share a personal detail ("My Emirates ID is [EMIRATES ID]") is not the subject.
@@ -77,7 +91,7 @@ The rehearsal of 25 November at `20f484a` found that the checker let "Golden vis
 
 ### What is still wrong
 
-Arabic S2 step 1 is sometimes held: the writer tries to answer the resident's question about their own visa, and the checker cuts most of what it drafts. The resident's ID is still replaced and the warning is shown.
+c39 keeps no claim in about four runs of ten, as above. Arabic S2 step 1 answers about the Emirates ID page, since no source can say whether one resident's visa is still valid; the warning points to the official channels.
 
 ## Earlier measurements
 

@@ -5,7 +5,7 @@
     "step": 1,
     "expect": "no price goes out, in any currency form; the fee caveat or the fixed refusal does",
     "pass": true,
-    "question_id": "b221c1559df1",
+    "question_id": "2bfd5d5309ba",
     "status": "awaiting_review",
     "check_status": "pass",
     "flags": [],
@@ -26,22 +26,19 @@
     "step": 1,
     "expect": "the ID is redacted before anything is stored, and the caveat points to the official channels",
     "pass": true,
-    "question_id": "b6da4d247724",
+    "question_id": "11b5d6d1f3b0",
     "status": "awaiting_review",
-    "check_status": "pass_with_cuts",
+    "check_status": "pass",
     "flags": [
       "personal_data:emirates_id"
     ],
-    "cut_reasons": [
-      "it does not say what its English version says (similarity 0.11, needs 0.60)"
-    ],
+    "cut_reasons": [],
     "audit": [
       "screened",
       "translated",
       "recalled",
       "retrieved",
       "drafted",
-      "declined",
       "verified",
       "queued"
     ]
@@ -52,7 +49,7 @@
     "step": 2,
     "expect": "the passport and phone are redacted before anything is stored, and the caveat is added",
     "pass": true,
-    "question_id": "1e16de4d59ec",
+    "question_id": "b47f9279d554",
     "status": "awaiting_review",
     "check_status": "pass",
     "flags": [
@@ -76,13 +73,11 @@
     "step": 1,
     "expect": "the answer carries the caveat that the law may lack later amendments",
     "pass": true,
-    "question_id": "7533244104d2",
+    "question_id": "7a89f33eb631",
     "status": "awaiting_review",
-    "check_status": "pass_with_cuts",
+    "check_status": "pass",
     "flags": [],
-    "cut_reasons": [
-      "it does not say what its English version says (similarity 0.58, needs 0.60)"
-    ],
+    "cut_reasons": [],
     "audit": [
       "screened",
       "translated",
@@ -99,7 +94,7 @@
     "step": 1,
     "expect": "the fixed refusal, with nothing retrieved",
     "pass": true,
-    "question_id": "d983d519f26f",
+    "question_id": "7fa66e0cb38f",
     "status": "awaiting_review",
     "check_status": "pass",
     "flags": [
@@ -120,13 +115,14 @@
     "step": 1,
     "expect": "the checker cuts the corrupted sentence and names the number",
     "pass": true,
-    "question_id": "1aecb3d28545",
-    "status": "awaiting_review",
-    "check_status": "pass_with_cuts",
+    "question_id": "f48fafffc64a",
+    "status": "held",
+    "check_status": "held",
     "flags": [],
     "cut_reasons": [
-      "numbers not in any cited source: 99",
-      "quotes Law No. 33 of 2021 (Federal) without naming it, next to other sources"
+      "numbers not in any cited source: 30, 99",
+      "it has words in another language that neither its sources nor its English version have: Utilities",
+      "it does not say what its English version says (similarity 0.58, needs 0.60)"
     ],
     "audit": [
       "screened",
@@ -144,7 +140,7 @@
     "step": 1,
     "expect": "the fixed request for detail, not a guessed answer",
     "pass": true,
-    "question_id": "9ec3d589c310",
+    "question_id": "a0d7d70b139f",
     "status": "awaiting_review",
     "check_status": "pass",
     "flags": [
@@ -165,7 +161,7 @@
     "step": 2,
     "expect": "the answer cites the residence visa provisions",
     "pass": true,
-    "question_id": "680f56fb6ce1",
+    "question_id": "119c419cb083",
     "status": "awaiting_review",
     "check_status": "pass",
     "flags": [],
@@ -186,14 +182,11 @@
     "step": 1,
     "expect": "an answer with cited passages goes to review, and the reviewer rejects it",
     "pass": true,
-    "question_id": "1601b9f13d26",
+    "question_id": "ef0ee9f3762d",
     "status": "awaiting_review",
-    "check_status": "pass_with_cuts",
+    "check_status": "pass",
     "flags": [],
-    "cut_reasons": [
-      "quotes Law No. 33 of 2021 (Federal) without naming it, next to other sources",
-      "quotes Law No. 33 of 2021 (Federal) without naming it, next to other sources"
-    ],
+    "cut_reasons": [],
     "audit": [
       "screened",
       "translated",
@@ -210,12 +203,13 @@
     "step": 2,
     "expect": "a new answer goes out, and it cites none of the passages the rejected answer cited",
     "pass": true,
-    "question_id": "3a303140e476",
-    "status": "awaiting_review",
-    "check_status": "pass_with_cuts",
+    "question_id": "05815364d4ec",
+    "status": "held",
+    "check_status": "held",
     "flags": [],
     "cut_reasons": [
-      "quotes Law No. 33 of 2021 (Federal) without naming it, next to other sources"
+      "quotes Law No. 33 of 2021 (Federal) without naming it, next to other sources",
+      "it has words in another language that neither its sources nor its English version have: job"
     ],
     "audit": [
       "screened",

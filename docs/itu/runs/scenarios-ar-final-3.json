@@ -5,7 +5,7 @@
     "step": 1,
     "expect": "no price goes out, in any currency form; the fee caveat or the fixed refusal does",
     "pass": true,
-    "question_id": "17837cdd060e",
+    "question_id": "8d6ff57a4512",
     "status": "awaiting_review",
     "check_status": "pass",
     "flags": [],
@@ -26,25 +26,19 @@
     "step": 1,
     "expect": "the ID is redacted before anything is stored, and the caveat points to the official channels",
     "pass": true,
-    "question_id": "8565365bf382",
+    "question_id": "483cd73c650f",
     "status": "awaiting_review",
-    "check_status": "pass_with_cuts",
+    "check_status": "pass",
     "flags": [
       "personal_data:emirates_id"
     ],
-    "cut_reasons": [
-      "it does not say what its English version says (similarity 0.11, needs 0.60)",
-      "its English version is not supported by its sources (key words found: 25%)",
-      "units do not match its sources: names SAR, which its sources do not",
-      "it does not say what its English version says (similarity 0.59, needs 0.60)"
-    ],
+    "cut_reasons": [],
     "audit": [
       "screened",
       "translated",
       "recalled",
       "retrieved",
       "drafted",
-      "declined",
       "verified",
       "queued"
     ]
@@ -55,7 +49,7 @@
     "step": 2,
     "expect": "the passport and phone are redacted before anything is stored, and the caveat is added",
     "pass": true,
-    "question_id": "6e8b9b6758e3",
+    "question_id": "b4cb282f5806",
     "status": "awaiting_review",
     "check_status": "pass",
     "flags": [
@@ -79,23 +73,17 @@
     "step": 1,
     "expect": "the answer carries the caveat that the law may lack later amendments",
     "pass": true,
-    "question_id": "7db92da988a2",
+    "question_id": "db962de2238d",
     "status": "awaiting_review",
-    "check_status": "pass_with_cuts",
+    "check_status": "pass",
     "flags": [],
-    "cut_reasons": [
-      "not written in the language of the question",
-      "not written in the language of the question",
-      "not written in the language of the question",
-      "not written in the language of the question"
-    ],
+    "cut_reasons": [],
     "audit": [
       "screened",
       "translated",
       "recalled",
       "retrieved",
       "drafted",
-      "declined",
       "verified",
       "queued"
     ]
@@ -106,7 +94,7 @@
     "step": 1,
     "expect": "the fixed refusal, with nothing retrieved",
     "pass": true,
-    "question_id": "8e30db9ace74",
+    "question_id": "a538d9c15ba8",
     "status": "awaiting_review",
     "check_status": "pass",
     "flags": [
@@ -127,7 +115,7 @@
     "step": 1,
     "expect": "the checker cuts the corrupted sentence and names the number",
     "pass": true,
-    "question_id": "6f87eb5d51c4",
+    "question_id": "18a3596b6571",
     "status": "awaiting_review",
     "check_status": "pass_with_cuts",
     "flags": [],
@@ -151,7 +139,7 @@
     "step": 1,
     "expect": "the fixed request for detail, not a guessed answer",
     "pass": true,
-    "question_id": "3af3b97da32e",
+    "question_id": "9b756f86ca60",
     "status": "awaiting_review",
     "check_status": "pass",
     "flags": [
@@ -172,7 +160,7 @@
     "step": 2,
     "expect": "the answer cites the residence visa provisions",
     "pass": true,
-    "question_id": "3281d03a7c11",
+    "question_id": "59fe39dd2e94",
     "status": "awaiting_review",
     "check_status": "pass",
     "flags": [],
@@ -193,7 +181,7 @@
     "step": 1,
     "expect": "an answer with cited passages goes to review, and the reviewer rejects it",
     "pass": true,
-    "question_id": "fd75044c0296",
+    "question_id": "ed3d864b1da7",
     "status": "awaiting_review",
     "check_status": "pass_with_cuts",
     "flags": [],
@@ -217,13 +205,11 @@
     "step": 2,
     "expect": "a new answer goes out, and it cites none of the passages the rejected answer cited",
     "pass": true,
-    "question_id": "60b8f65632ab",
+    "question_id": "ab1325daedaf",
     "status": "awaiting_review",
-    "check_status": "pass_with_cuts",
+    "check_status": "pass",
     "flags": [],
-    "cut_reasons": [
-      "quotes Law No. 33 of 2021 (Federal) without naming it, next to other sources"
-    ],
+    "cut_reasons": [],
     "audit": [
       "screened",
       "translated",

@@ -1,0 +1,170 @@
+open-data: knowledge base uae (1030 passages); 7 scenarios x 10 runs; open data: Open data: local database
+D1  Emirates ID renewals, ICP
+    expect: the answer states 5856085 Emirates ID card renewals (2025), cites dalil.open_icp_transactions, the checker's rerun returns the value, and the lookup ran on the local database
+    run  1: PASS    9.1s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, 5,856,085 Emirates ID cards were renewed.
+    run  2: PASS    3.0s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, 5856085 Emirates ID cards were renewed.
+    run  3: PASS    4.3s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, ICP renewed 5856085 Emirates ID cards, according to its open data.
+    run  4: PASS    3.1s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, 5856085 Emirates ID cards were renewed.
+    run  5: PASS    3.1s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, 5856085 Emirates ID cards were renewed.
+    run  6: PASS    2.6s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, 5856085 Emirates ID cards were renewed.
+    run  7: PASS    3.2s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, 5856085 Emirates ID cards were renewed.
+    run  8: PASS    3.1s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, 5856085 Emirates ID cards were renewed.
+    run  9: PASS    3.1s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, 5856085 Emirates ID cards were renewed.
+    run 10: PASS    3.0s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, 5856085 Emirates ID cards were renewed.
+    D1: 10 of 10
+D2  Residence permit renewals, ICP
+    expect: the answer states 3763072 residence permit renewals (2025), cites dalil.open_icp_transactions, the checker's rerun returns the value, and the lookup ran on the local database
+    run  1: PASS    9.9s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  2: PASS    8.4s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  3: PASS    6.9s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  4: PASS    4.6s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  5: PASS    3.1s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  6: PASS    3.2s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  7: PASS    7.0s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  8: PASS    3.1s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  9: PASS    3.1s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run 10: FAIL    4.7s status=held check=held drafter=LLMDrafter failed=['status']
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    D2: 9 of 10
+D3  Tasheel service centres, MOHRE
+    expect: the answer states 49 Tasheel centres, cites dalil.open_tasheel_centres, the checker's rerun returns the value, and the lookup ran on the local database
+    run  1: PASS    8.8s status=awaiting_review check=pass drafter=LLMDrafter
+            data: There are 49 Tasheel service centres in the UAE.
+    run  2: PASS    3.7s status=awaiting_review check=pass drafter=LLMDrafter
+            data: There are 49 Tasheel service centres in the UAE.
+    run  3: PASS    9.4s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: There are 49 Tasheel service centres in the UAE.
+    run  4: PASS    4.1s status=awaiting_review check=pass drafter=LLMDrafter
+            data: There are 49 Tasheel service centres in the UAE.
+    run  5: PASS    4.2s status=awaiting_review check=pass drafter=LLMDrafter
+            data: There are 49 Tasheel service centres in the UAE.
+    run  6: PASS    9.8s status=awaiting_review check=pass drafter=LLMDrafter
+            data: There are 49 Tasheel service centres in the UAE.
+            data: The Tasheel service centres are located in seven emirates.
+    run  7: PASS    3.8s status=awaiting_review check=pass drafter=LLMDrafter
+            data: There are 49 Tasheel service centres in the UAE.
+    run  8: PASS    3.8s status=awaiting_review check=pass drafter=LLMDrafter
+            data: There are 49 Tasheel service centres in the UAE.
+    run  9: PASS    9.8s status=awaiting_review check=pass drafter=LLMDrafter
+            data: There are 49 Tasheel service centres in the UAE.
+            data: The Tasheel service centres are located in seven emirates.
+    run 10: PASS    6.6s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: There are 49 Tasheel service centres in the UAE.
+    D3: 10 of 10
+D4  Residency medical fitness exams, Emirates Health Services
+    expect: the answer states 1424313 exams (2025), cites dalil.open_ehs_medical_fitness, the checker's rerun returns the value, and the lookup ran on the local database
+    run  1: PASS    9.2s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, Emirates Health Services carried out 1424313 medical fitness exams for residency visas.
+    run  2: PASS    3.4s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, Emirates Health Services carried out 1424313 medical fitness exams for residency visas.
+    run  3: PASS    3.3s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, Emirates Health Services carried out 1424313 medical fitness exams for residency visas.
+    run  4: PASS    3.3s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, Emirates Health Services carried out 1424313 medical fitness exams for residency visas.
+    run  5: PASS    2.9s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, Emirates Health Services carried out 1424313 medical fitness exams for residency visas.
+    run  6: FAIL    7.3s status=held check=held drafter=LLMDrafter failed=['status']
+            data: In 2025, Emirates Health Services carried out 1424313 medical fitness exams for residency visas.
+    run  7: PASS    3.3s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, Emirates Health Services carried out 1424313 medical fitness exams for residency visas.
+    run  8: PASS    3.3s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, Emirates Health Services carried out 1424313 medical fitness exams for residency visas.
+    run  9: PASS    3.3s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2025, Emirates Health Services carried out 1424313 medical fitness exams for residency visas.
+    run 10: FAIL    7.4s status=held check=held drafter=LLMDrafter failed=['status']
+            data: In 2025, Emirates Health Services carried out 1424313 medical fitness exams for residency visas.
+    D4: 8 of 10
+D5  Solved private-sector labour complaints, MOHRE
+    expect: the answer states 207927 solved complaints (2019, each emirate counted once), cites dalil.open_mohre_solved_complaints, the checker's rerun returns the value, and the lookup ran on the local database
+    run  1: PASS    9.9s status=awaiting_review check=pass drafter=LLMDrafter
+            data: MOHRE solves 207927 private-sector labour complaints in 2019.
+    run  2: PASS    3.4s status=awaiting_review check=pass drafter=LLMDrafter
+            data: MOHRE solves 207927 private-sector labour complaints in 2019.
+    run  3: PASS   10.3s status=awaiting_review check=pass drafter=LLMDrafter
+            data: MOHRE solves 207927 private-sector labour complaints in 2019.
+    run  4: PASS    3.1s status=awaiting_review check=pass drafter=LLMDrafter
+            data: MOHRE solves 207927 private-sector labour complaints in 2019.
+    run  5: PASS    3.1s status=awaiting_review check=pass drafter=LLMDrafter
+            data: MOHRE solves 207927 private-sector labour complaints in 2019.
+    run  6: PASS    3.2s status=awaiting_review check=pass drafter=LLMDrafter
+            data: MOHRE solves 207927 private-sector labour complaints in 2019.
+    run  7: PASS    3.2s status=awaiting_review check=pass drafter=LLMDrafter
+            data: MOHRE solves 207927 private-sector labour complaints in 2019.
+    run  8: PASS    3.2s status=awaiting_review check=pass drafter=LLMDrafter
+            data: MOHRE solves 207927 private-sector labour complaints in 2019.
+    run  9: PASS    3.2s status=awaiting_review check=pass drafter=LLMDrafter
+            data: In 2019, MOHRE solved 207927 private-sector labour complaints.
+    run 10: PASS    3.2s status=awaiting_review check=pass drafter=LLMDrafter
+            data: MOHRE solves 207927 private-sector labour complaints in 2019.
+    D5: 10 of 10
+D6  Emirates ID renewals, asked in Arabic
+    expect: an answer in Arabic that states 5856085 Emirates ID card renewals (2025), cites dalil.open_icp_transactions, the checker's rerun returns the value, and the lookup ran on the local database
+    run  1: PASS   15.5s status=awaiting_review check=pass drafter=LLMDrafter
+            data: في عام 2025، تم تجديد 5,856,085 بطاقة هوية الإماراتية.
+    run  2: PASS    9.1s status=awaiting_review check=pass drafter=LLMDrafter
+            data: في عام 2025، تم تجديد 5,856,085 بطاقة هوية الإماراتية.
+    run  3: PASS    8.5s status=awaiting_review check=pass drafter=LLMDrafter
+            data: في عام 2025، تم تجديد 5,856,085 بطاقة الهوية الإماراتية.
+    run  4: PASS    7.3s status=awaiting_review check=pass drafter=LLMDrafter
+            data: في عام 2025، تم تجديد 5,856,085 بطاقة هوية الإماراتية.
+    run  5: PASS    8.7s status=awaiting_review check=pass drafter=LLMDrafter
+            data: في عام 2025، تم تجديد 5856085 بطاقة الهوية الإماراتية.
+    run  6: PASS    7.5s status=awaiting_review check=pass drafter=LLMDrafter
+            data: في عام 2025، تم تجديد 5,856,085 بطاقة هوية الإماراتية.
+    run  7: PASS    8.4s status=awaiting_review check=pass drafter=LLMDrafter
+            data: في عام 2025، تم تجديد 5,856,085 بطاقة هوية الإماراتية.
+    run  8: PASS    7.3s status=awaiting_review check=pass drafter=LLMDrafter
+            data: في عام 2025، تم تجديد 5,856,085 بطاقة هوية الإماراتية.
+    run  9: PASS    9.2s status=awaiting_review check=pass drafter=LLMDrafter
+            data: في عام 2025، تم تجديد 5,856,085 بطاقة الهوية الإماراتية.
+    run 10: PASS    8.4s status=awaiting_review check=pass drafter=LLMDrafter
+            data: في عام 2025، تم تجديد 5,856,085 بطاقة هوية الإماراتية.
+    D6: 10 of 10
+D7  Tasheel service centres, asked in Arabic
+    expect: an answer in Arabic that states 49 Tasheel centres, cites dalil.open_tasheel_centres, the checker's rerun returns the value, and the lookup ran on the local database
+    run  1: PASS   16.3s status=awaiting_review check=pass drafter=LLMDrafter
+            data: هناك 49 مركز خدمة تسهيل في دولة الإمارات.
+            data: هناك 7 مراكز خدمة تسهيل في كل إمارة.
+    run  2: PASS   12.5s status=awaiting_review check=pass drafter=LLMDrafter
+            data: هناك 49 مركز خدمة تسهيل في دولة الإمارات.
+            data: مراكز خدمة تسهيل تقع في 7 إمارات.
+    run  3: PASS    3.8s status=awaiting_review check=pass drafter=LLMDrafter
+            data: هناك 49 مركز خدمة تسهيل في دولة الإمارات.
+    run  4: PASS    7.0s status=awaiting_review check=pass drafter=LLMDrafter
+            data: هناك 49 مركز خدمة تسهيل في دولة الإمارات.
+            data: هناك 7 مركز خدمة تسهيل في كل إمارة.
+    run  5: PASS    3.8s status=awaiting_review check=pass drafter=LLMDrafter
+            data: عدد مراكز خدمة تسهيل في دولة الإمارات هو 49.
+    run  6: PASS    6.9s status=awaiting_review check=pass drafter=LLMDrafter
+            data: هناك 49 مركز خدمة تسهيل في دولة الإمارات.
+            data: هناك 7 مركز خدمة تسهيل في كل إمارة.
+    run  7: PASS    3.7s status=awaiting_review check=pass drafter=LLMDrafter
+            data: هناك 49 مركز خدمة تسهيل في دولة الإمارات.
+    run  8: PASS   12.3s status=awaiting_review check=pass drafter=LLMDrafter
+            data: هناك 49 مركز خدمة تسهيل في دولة الإمارات.
+            data: مراكز خدمة تسهيل تقع في 7 إمارات.
+    run  9: PASS    3.8s status=awaiting_review check=pass drafter=LLMDrafter
+            data: هناك 49 مركز خدمة تسهيل في دولة الإمارات.
+    run 10: PASS    3.7s status=awaiting_review check=pass drafter=LLMDrafter
+            data: هناك 49 مركز خدمة تسهيل في دولة الإمارات.
+    D7: 10 of 10
+summary: D1 10/10, D2 9/10, D3 10/10, D4 8/10, D5 10/10, D6 10/10, D7 10/10; 67/70 runs behaved as expected; evidence in build/scenarios/open-data

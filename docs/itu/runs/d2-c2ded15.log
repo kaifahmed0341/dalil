@@ -1,0 +1,25 @@
+open-data: knowledge base uae (1030 passages); 7 scenarios x 10 runs; open data: Open data: local database
+D2  Residence permit renewals, ICP
+    expect: the answer states 3763072 residence permit renewals (2025), cites dalil.open_icp_transactions, the checker's rerun returns the value, and the lookup ran on the local database
+    run  1: PASS    6.1s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  2: FAIL    6.0s status=held check=held drafter=LLMDrafter failed=['status']
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  3: FAIL    5.9s status=held check=held drafter=LLMDrafter failed=['status']
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  4: FAIL    5.3s status=held check=held drafter=LLMDrafter failed=['status']
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  5: PASS    4.8s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  6: FAIL    5.6s status=held check=held drafter=LLMDrafter failed=['status']
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  7: FAIL    5.2s status=held check=held drafter=LLMDrafter failed=['status']
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  8: FAIL    5.5s status=held check=held drafter=LLMDrafter failed=['status']
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run  9: FAIL    5.5s status=held check=held drafter=LLMDrafter failed=['status']
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    run 10: PASS    7.4s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: In 2025, ICP renewed 3763072 residence permits, according to its open data.
+    D2: 3 of 10
+summary: D2 3/10; 3/10 runs behaved as expected; evidence in build/scenarios/open-data

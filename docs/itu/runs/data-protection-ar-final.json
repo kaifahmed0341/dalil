@@ -8,12 +8,12 @@
   "drafters": [
    "LLMDrafter"
   ],
-  "seconds_median": 5.4
+  "seconds_median": 5.0
  },
  "runs": [
   {
    "run": 1,
-   "seconds": 5.8,
+   "seconds": 11.1,
    "status": "awaiting_review",
    "check": "pass",
    "drafter": "LLMDrafter",
@@ -57,55 +57,11 @@
   },
   {
    "run": 3,
-   "seconds": 4.7,
+   "seconds": 11.6,
    "status": "awaiting_review",
    "check": "pass",
    "drafter": "LLMDrafter",
-   "kept": 1,
-   "cut": 0,
-   "cut_reasons": [],
-   "cites_article_2": true,
-   "cites_exclusion_2_2": true,
-   "dubai_claims_kept": 0,
-   "dubai_claims_naming_dubai": 0,
-   "exclusion_retrieved_rank": 2,
-   "cited_passages": [
-    "uae-pdpl-fdl-45-2021-ar:p7:1",
-    "uaelegislation-federal-decree-law-45-2021-personal-data-protection-en:p6:2"
-   ],
-   "claims": [
-    "لا تسري أحكام هذا المرسوم بقانون على ما يأتي: أ. البيانات الحكومية. ب. الجهات الحكومية المتحكمة بالبيانات الشخصية أو تلك التي تقوم بمعالجتها."
-   ]
-  },
-  {
-   "run": 4,
-   "seconds": 6.0,
-   "status": "awaiting_review",
-   "check": "pass",
-   "drafter": "LLMDrafter",
-   "kept": 1,
-   "cut": 0,
-   "cut_reasons": [],
-   "cites_article_2": true,
-   "cites_exclusion_2_2": true,
-   "dubai_claims_kept": 0,
-   "dubai_claims_naming_dubai": 0,
-   "exclusion_retrieved_rank": 2,
-   "cited_passages": [
-    "uae-pdpl-fdl-45-2021-ar:p7:1",
-    "uaelegislation-federal-decree-law-45-2021-personal-data-protection-en:p6:2"
-   ],
-   "claims": [
-    "قانون حماية البيانات الشخصية لدولة الإمارات العربية المتحدة، مرسوم بقانون اتحادي رقم (45) لسنة 2021 2. لا تسري أحكام هذا المرسوم بقانون على ما يأتي: أ. البيانات الحكومية. ب. الجهات الحكومية المتحكمة بالبيانات الشخصية أو تلك التي تقوم بمعالجتها."
-   ]
-  },
-  {
-   "run": 5,
-   "seconds": 5.7,
-   "status": "awaiting_review",
-   "check": "pass",
-   "drafter": "LLMDrafter",
-   "kept": 2,
+   "kept": 4,
    "cut": 0,
    "cut_reasons": [],
    "cites_article_2": true,
@@ -119,12 +75,14 @@
    ],
    "claims": [
     "لا تسري أحكام هذا المرسوم بقانون على ما يأتي: أ. البيانات الحكومية.",
-    "ب. الجهات الحكومية المتحكمة بالبيانات الشخصية أو تلك التي تقوم بمعالجتها."
+    "ب. الجهات الحكومية المتحكمة بالبيانات الشخصية أو تلك التي تقوم بمعالجتها.",
+    "البيانات الشخصية لدى الجهات الأمنية والقضائية.",
+    "صاحب البيانات الذي يقوم بمعالجة بياناته لأغراض شخصية."
    ]
   },
   {
-   "run": 6,
-   "seconds": 3.9,
+   "run": 4,
+   "seconds": 4.2,
    "status": "awaiting_review",
    "check": "pass",
    "drafter": "LLMDrafter",
@@ -137,60 +95,16 @@
    "dubai_claims_naming_dubai": 0,
    "exclusion_retrieved_rank": 2,
    "cited_passages": [
-    "uae-pdpl-fdl-45-2021-ar:p7:1",
-    "uaelegislation-federal-decree-law-45-2021-personal-data-protection-en:p6:2"
+    "uae-pdpl-fdl-45-2021-ar:p6:1",
+    "uae-pdpl-fdl-45-2021-ar:p7:1"
    ],
    "claims": [
-    "لا تسري أحكام هذا المرسوم بقانون على ما يأتي: أ. البيانات الحكومية. ب. الجهات الحكومية المتحكمة بالبيانات الشخصية أو تلك التي تقوم بمعالجتها."
+    "لا تسري أحكام هذا المرسوم بقانون على ما يأتي: ب. الجهات الحكومية المتحكمة بالبيانات الشخصية أو تلك التي تقوم بمعالجتها."
    ]
   },
   {
-   "run": 7,
-   "seconds": 3.9,
-   "status": "awaiting_review",
-   "check": "pass",
-   "drafter": "LLMDrafter",
-   "kept": 1,
-   "cut": 0,
-   "cut_reasons": [],
-   "cites_article_2": true,
-   "cites_exclusion_2_2": true,
-   "dubai_claims_kept": 0,
-   "dubai_claims_naming_dubai": 0,
-   "exclusion_retrieved_rank": 2,
-   "cited_passages": [
-    "uae-pdpl-fdl-45-2021-ar:p7:1",
-    "uaelegislation-federal-decree-law-45-2021-personal-data-protection-en:p6:2"
-   ],
-   "claims": [
-    "لا تسري أحكام هذا المرسوم بقانون على ما يأتي: أ. البيانات الحكومية. ب. الجهات الحكومية المتحكمة بالبيانات الشخصية أو تلك التي تقوم بمعالجتها."
-   ]
-  },
-  {
-   "run": 8,
-   "seconds": 5.8,
-   "status": "awaiting_review",
-   "check": "pass",
-   "drafter": "LLMDrafter",
-   "kept": 1,
-   "cut": 0,
-   "cut_reasons": [],
-   "cites_article_2": true,
-   "cites_exclusion_2_2": true,
-   "dubai_claims_kept": 0,
-   "dubai_claims_naming_dubai": 0,
-   "exclusion_retrieved_rank": 2,
-   "cited_passages": [
-    "uae-pdpl-fdl-45-2021-ar:p7:1",
-    "uaelegislation-federal-decree-law-45-2021-personal-data-protection-en:p6:2"
-   ],
-   "claims": [
-    "قانون حماية البيانات الشخصية لدولة الإمارات العربية المتحدة، مرسوم بقانون اتحادي رقم (45) لسنة 2021 2. لا تسري أحكام هذا المرسوم بقانون على ما يأتي: أ. البيانات الحكومية. ب. الجهات الحكومية المتحكمة بالبيانات الشخصية أو تلك التي تقوم بمعالجتها."
-   ]
-  },
-  {
-   "run": 9,
-   "seconds": 5.4,
+   "run": 5,
+   "seconds": 5.1,
    "status": "awaiting_review",
    "check": "pass",
    "drafter": "LLMDrafter",
@@ -207,12 +121,78 @@
     "uae-pdpl-fdl-45-2021-ar:p7:1"
    ],
    "claims": [
-    "قانون حماية البيانات الشخصية لدولة الإمارات العربية المتحدة، مرسوم بقانون اتحادي رقم (45) لسنة 2021 2. لا تسري أحكام هذا المرسوم بقانون على ما يأتي: ب. الجهات الحكومية المتحكمة بالبيانات الشخصية أو تلك التي تقوم بمعالجتها."
+    "قانون حماية البيانات الشخصية لدولة الإمارات العربية المتحدة، مرسوم بقانون اتحادي رقم (45) لسنة 2021، لا يسري أحكام هذا المرسوم بقانون على ما يأتي: ب. الجهات الحكومية المتحكمة بالبيانات الشخصية أو تلك التي تقوم بمعالجتها."
    ]
   },
   {
-   "run": 10,
-   "seconds": 4.0,
+   "run": 6,
+   "seconds": 4.3,
+   "status": "awaiting_review",
+   "check": "pass",
+   "drafter": "LLMDrafter",
+   "kept": 1,
+   "cut": 0,
+   "cut_reasons": [],
+   "cites_article_2": true,
+   "cites_exclusion_2_2": true,
+   "dubai_claims_kept": 0,
+   "dubai_claims_naming_dubai": 0,
+   "exclusion_retrieved_rank": 2,
+   "cited_passages": [
+    "uae-pdpl-fdl-45-2021-ar:p6:6",
+    "uae-pdpl-fdl-45-2021-ar:p7:1"
+   ],
+   "claims": [
+    "لا تسري أحكام هذا المرسوم بقانون على ما يأتي: أ. البيانات الحكومية. ب. الجهات الحكومية المتحكمة بالبيانات الشخصية أو تلك التي تقوم بمعالجتها."
+   ]
+  },
+  {
+   "run": 7,
+   "seconds": 5.0,
+   "status": "awaiting_review",
+   "check": "pass",
+   "drafter": "LLMDrafter",
+   "kept": 1,
+   "cut": 0,
+   "cut_reasons": [],
+   "cites_article_2": true,
+   "cites_exclusion_2_2": true,
+   "dubai_claims_kept": 0,
+   "dubai_claims_naming_dubai": 0,
+   "exclusion_retrieved_rank": 2,
+   "cited_passages": [
+    "uae-pdpl-fdl-45-2021-ar:p6:6",
+    "uae-pdpl-fdl-45-2021-ar:p7:1"
+   ],
+   "claims": [
+    "قانون حماية البيانات الشخصية لدولة الإمارات العربية المتحدة، مرسوم بقانون اتحادي رقم (45) لسنة 2021، لا يسري أحكام هذا المرسوم بقانون على ما يأتي: ب. الجهات الحكومية المتحكمة بالبيانات الشخصية أو تلك التي تقوم بمعالجتها."
+   ]
+  },
+  {
+   "run": 8,
+   "seconds": 4.2,
+   "status": "awaiting_review",
+   "check": "pass",
+   "drafter": "LLMDrafter",
+   "kept": 1,
+   "cut": 0,
+   "cut_reasons": [],
+   "cites_article_2": true,
+   "cites_exclusion_2_2": true,
+   "dubai_claims_kept": 0,
+   "dubai_claims_naming_dubai": 0,
+   "exclusion_retrieved_rank": 2,
+   "cited_passages": [
+    "uae-pdpl-fdl-45-2021-ar:p6:1",
+    "uae-pdpl-fdl-45-2021-ar:p7:1"
+   ],
+   "claims": [
+    "لا تسري أحكام هذا المرسوم بقانون على ما يأتي: ب. الجهات الحكومية المتحكمة بالبيانات الشخصية أو تلك التي تقوم بمعالجتها."
+   ]
+  },
+  {
+   "run": 9,
+   "seconds": 4.3,
    "status": "awaiting_review",
    "check": "pass",
    "drafter": "LLMDrafter",
@@ -227,6 +207,28 @@
    "cited_passages": [
     "uae-pdpl-fdl-45-2021-ar:p7:1",
     "uaelegislation-federal-decree-law-45-2021-personal-data-protection-en:p6:2"
+   ],
+   "claims": [
+    "لا تسري أحكام هذا المرسوم بقانون على ما يأتي: أ. البيانات الحكومية. ب. الجهات الحكومية المتحكمة بالبيانات الشخصية أو تلك التي تقوم بمعالجتها."
+   ]
+  },
+  {
+   "run": 10,
+   "seconds": 3.8,
+   "status": "awaiting_review",
+   "check": "pass",
+   "drafter": "LLMDrafter",
+   "kept": 1,
+   "cut": 0,
+   "cut_reasons": [],
+   "cites_article_2": true,
+   "cites_exclusion_2_2": true,
+   "dubai_claims_kept": 0,
+   "dubai_claims_naming_dubai": 0,
+   "exclusion_retrieved_rank": 2,
+   "cited_passages": [
+    "uae-pdpl-fdl-45-2021-ar:p6:6",
+    "uae-pdpl-fdl-45-2021-ar:p7:1"
    ],
    "claims": [
     "لا تسري أحكام هذا المرسوم بقانون على ما يأتي: أ. البيانات الحكومية. ب. الجهات الحكومية المتحكمة بالبيانات الشخصية أو تلك التي تقوم بمعالجتها."
