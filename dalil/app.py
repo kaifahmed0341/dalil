@@ -284,6 +284,7 @@ def create_app(
             "created_at": rec["created_at"], "retrieval": retrieval, "data": data, "check": check,
             "review": rec["review"], "audit": rec["audit"], "knowledge_base": kb.id,
             "reused_from": rec.get("reused_from"), "reuse_stopped": rec.get("reuse_stopped"),
+            "reusable": rec.get("reusable", False),
         }
 
     @app.post("/api/questions")
@@ -412,7 +413,6 @@ def create_app(
             kb = lib.switch(body.id)
         except KeyError:
             raise HTTPException(404, "no such knowledge base") from None
-        kb.pipeline.refresh_fingerprint()
         return {"knowledge_base": kb.summary(), "seconds": round(time.monotonic() - started, 2)}
 
     if web_dir is not None and Path(web_dir).is_dir():

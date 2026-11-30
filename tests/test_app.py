@@ -55,7 +55,7 @@ def test_detail_shape(client):
     qid = ask(client, "How many Emirates ID cards are renewed in a year, and how early can I renew mine?")["id"]
     d = client.get(f"/api/questions/{qid}").json()
     assert set(d) == {"id", "question", "flags", "status", "created_at", "retrieval", "data", "check", "review", "audit",
-                      "knowledge_base", "reused_from", "reuse_stopped"}
+                      "knowledge_base", "reused_from", "reuse_stopped", "reusable"}
     assert set(d["retrieval"][0]) == {"passage_id", "doc_id", "title", "page", "score", "heading", "text", "start", "end"}
     assert d["retrieval"][0]["title"] == "Renewing a card"
     assert set(d["data"][0]) == {"table", "sql", "rows", "note", "source", "source_label"}

@@ -194,7 +194,8 @@ def test_stopped_reuse_takes_the_normal_path(store, passages):
         store.stop_reuse(first.id, "Omar")
     for qid in (first.id, reused.id):
         ev = next(e for e in store.get(qid)["audit"] if e["kind"] == "reuse_stopped")["detail"]
-        assert ev == {"source_id": first.id, "reviewer": "Omar", "note": "the fee changed", "asked_on": reused.id}
+        assert ev == {"source_id": first.id, "reviewer": "Omar", "note": "the fee changed", "asked_on": reused.id,
+                      "approvals_stopped": [first.id]}
     assert store.get(reused.id)["reuse_stopped"]["reviewer"] == "Omar"
     again = p.answer(Q)
     assert again.status == "awaiting_review"
@@ -244,3 +245,53 @@ def test_app_shows_mode_and_stops_reuse(tmp_path, passages):
     assert r.status_code == 200 and r.json()["reuse_stopped"]["note"] == "check the fee"
     assert tc.post(f"/api/questions/{again['id']}/stop-reuse", json={"reviewer": "Omar"}).status_code == 409
     assert tc.post("/api/questions", json={"question": Q}).json()["status"] == "awaiting_review"
+
+
+def test_stop_covers_every_approval_of_the_question(store, passages):
+    p = make(store, passages)
+    # Two answers to the same question, drafted before either was reviewed.
+    a, b = p.answer(Q), p.answer(Q)
+    store.review(a.id, "approve", "Mariam")
+    reused = p.answer(Q)
+    assert store.get(reused.id)["reused_from"] == a.id
+    store.review(b.id, "approve", "Mariam")
+    store.stop_reuse(reused.id, "Omar", "check it")
+    assert p.answer(Q).status == "awaiting_review"
+
+
+def test_stop_is_refused_on_an_answer_that_was_never_reusable(store, passages):
+    p = make(store, passages)
+    rec = p.answer("My ID is 784-1990-1234567-1, how early can I renew my resident card?")
+    store.review(rec.id, "approve", "Mariam")
+    assert store.get(rec.id)["reusable"] is False
+    with pytest.raises(ReviewError):
+        store.stop_reuse(rec.id, "Omar")
+
+
+def test_a_stop_after_the_lookup_still_blocks_the_copy(store, passages):
+    p = make(store, passages)
+    first = approved(p)
+    found = store.reusable("uae", reuse.key(Q))
+    store.stop_reuse(first.id, "Omar")
+    qid = store.create_question(Q, [])
+    with pytest.raises(ReviewError):
+        store.reuse(qid, found, "fp-1")
+
+
+def test_answers_with_live_open_data_are_never_recorded(store, passages):
+    from conftest import FakeZetaris
+    p = make(store, passages)
+    p.zetaris_factory = lambda: FakeZetaris()
+    rec = p.answer("How many Emirates ID cards are renewed in a year, and how early can I renew mine?")
+    assert rec.data and any(d["rows"] for d in rec.data)
+    with store._conn() as c:
+        assert c.execute("SELECT COUNT(*) FROM reuse_keys").fetchone()[0] == 0
+
+
+def test_a_pipeline_built_directly_ignores_the_environment(store, passages, monkeypatch):
+    monkeypatch.setenv(reuse.ENV, "1")
+    p = Pipeline(store, FakeRetriever([hit(PASSAGES[0], 20.0)]), passages, drafter=CitingDrafter(),
+                 zetaris_factory=None)
+    assert p.reuse_approved is False
+    rec = p.answer(Q)
+    assert "reuse_skipped" not in kinds(store, rec.id)

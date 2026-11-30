@@ -1112,7 +1112,7 @@
     const reject = $("btn-reject");
     const stop = $("btn-stop-reuse");
     // Stopping reuse: on a reused answer, or on an approved one while reuse is on.
-    const canStop = !r.reuse_stopped && (r.status === "reused" || (r.status === "approved" && state.reuseMode));
+    const canStop = !r.reuse_stopped && (r.status === "reused" || (r.status === "approved" && state.reuseMode && r.reusable));
     stop.hidden = !canStop;
     stop.disabled = state.busy;
     approve.hidden = reject.hidden = r.status === "reused";

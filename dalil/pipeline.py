@@ -158,10 +158,11 @@ class Pipeline:
         self.redraft = redraft
         self.titles = document_titles(manifest)
         self.laws = manifest_laws(manifest)
-        # Reuse of approved answers (dalil/reuse.py): off unless DALIL_REUSE_APPROVED
-        # says yes. The fingerprint of the knowledge base is set once at start
-        # (from_build) and on a switch (refresh_fingerprint); with none, nothing is reused.
-        self.reuse_approved = reuse.enabled() if reuse_approved is None else bool(reuse_approved)
+        # Reuse of approved answers (dalil/reuse.py): off unless asked for; from_build
+        # reads DALIL_REUSE_APPROVED. The knowledge base's fingerprint is taken once,
+        # when its files are loaded (at start, or on the first switch to it), so it
+        # always describes the passages this pipeline holds; with none, nothing is reused.
+        self.reuse_approved = bool(reuse_approved)
         self.kb_id = kb_id
         self.fingerprint = fingerprint
         self._kb_files: tuple[Any, Any, Any] | None = None
@@ -169,14 +170,15 @@ class Pipeline:
     @classmethod
     def from_build(cls, store: Store | None = None, passages_path: Path | str = DEFAULT_PASSAGES,
                    open_data_dir: Path | str | None = None, **kwargs: Any) -> "Pipeline":
+        kwargs.setdefault("reuse_approved", reuse.enabled())
         p = cls(store or Store(), make_retriever(passages_path), load_passages(passages_path), **kwargs)
         p._kb_files = (kwargs.get("manifest"), passages_path, open_data_dir)
         p.refresh_fingerprint()
         return p
 
     def refresh_fingerprint(self) -> None:
-        """Hash the knowledge base's files again, when reuse is on. Called at
-        start and on a knowledge-base switch, never per question."""
+        """Hash the knowledge base's files, when reuse is on. Called once, when
+        the pipeline loads them; never per question."""
         if self.reuse_approved and self._kb_files is not None:
             self.fingerprint = reuse.fingerprint(*self._kb_files)
 
@@ -445,6 +447,8 @@ class Pipeline:
         found = None
         if not why and not self.fingerprint:
             why = "no knowledge-base fingerprint"
+        if not why and not reuse.key(q):
+            why = "the question has no words"
         if not why:
             found = self.store.reusable(self.kb_id, reuse.key(q))
             if found is None:
@@ -464,6 +468,22 @@ class Pipeline:
         rec = self.store.get(qid) or {}
         return Record(qid, q, screened.flags, "reused", rec.get("retrieval", []), rec.get("data", []),
                       rec.get("draft", []), rec.get("check") or {})
+
+    def _mark_reusable(self, qid: str, q: str, screened: safety.ScreenResult, status: str,
+                       check: dict[str, Any], data: list[dict[str, Any]]) -> None:
+        """Record a sourced answer as reusable once approved. Fixed replies, held
+        answers and answers with open data from a live service are never
+        reused: the fingerprint covers only local files. A failure here is
+        logged and never changes the answer."""
+        try:
+            if not self.fingerprint or status != "awaiting_review" or self._reusable_question(screened) \
+                    or not reuse.key(q) \
+                    or any(s.get("kept") and s.get("kind") == "refusal" for s in check.get("sentences") or []) \
+                    or any(d.get("rows") and d.get("source") != "local" for d in data):
+                return
+            self.store.mark_reusable(qid, self.kb_id, reuse.key(q), lang.language(q), self.fingerprint)
+        except Exception as e:
+            self.store.event(qid, "reuse_skipped", {"why": f"could not record for reuse ({type(e).__name__})"})
 
     def _answer(self, qid: str, screened: safety.ScreenResult) -> Record:
         q = screened.redacted_question
@@ -606,11 +626,8 @@ class Pipeline:
         retrieval = [asdict(h) for h in hits]
         data_dicts = [d.to_dict() for d in data]
         self.store.save_record(qid, retrieval, data_dicts, draft, check, status)
-        # Only a sourced answer may be reused; fixed replies and held answers never.
-        if self.reuse_approved and self.fingerprint and status == "awaiting_review" \
-                and not self._reusable_question(screened) \
-                and not any(s["kept"] and s["kind"] == "refusal" for s in check["sentences"]):
-            self.store.mark_reusable(qid, self.kb_id, reuse.key(q), lang.language(q), self.fingerprint)
+        if self.reuse_approved:
+            self._mark_reusable(qid, q, screened, status, check, data_dicts)
         self.store.event(qid, "queued", {"status": status})
         return Record(qid, q, screened.flags, status, retrieval, data_dicts, draft, check)
 

@@ -123,11 +123,11 @@ Set `DALIL_REUSE_APPROVED=1` before starting the app to reuse approved answers. 
 
 - its text matches an approved question exactly, after case, spacing and a trailing question mark or full stop are set aside. "Can a Golden Visa holder sponsor their parents?" never matches the family-members question;
 - the newest review of that exact question approved it, in the same knowledge base and the same language;
-- the documents, passages and open-data files are unchanged since that answer: a fingerprint of them is taken when the app starts and on a knowledge-base switch;
+- the documents, passages and open-data files are unchanged since that answer: a fingerprint of them is taken when the app loads that knowledge base, at start or on the first switch to it. A rebuild needs a restart before its answers are reused;
 - the screener removed no personal data from the question;
 - no reviewer has stopped the reuse of that answer.
 
-Refusals, requests for detail and held answers are never reused. A reused answer is a new record that names the approved one it came from. Its audit trail records who approved the original and when, and that the sources matched; the screen shows "Approved earlier by <name> on <date>. Sources unchanged." and marks the searcher, writer and checker as not run. A reviewer can stop the reuse of an answer, with a note, from the reused answer or the approved one. The same question then waits for a reviewer again.
+Refusals, requests for detail, held answers and answers with figures from a live open-data service such as Zetaris are never reused; figures from the local open-data files are covered by the fingerprint. A reused answer is a new record that names the approved one it came from. Its audit trail records who approved the original and when, and that the sources matched; the screen shows "Approved earlier by <name> on <date>. Sources unchanged." and marks the searcher, writer and checker as not run. A reviewer can stop the reuse of an answer, with a note, from the reused answer or the approved one. That stops every approval of the same question, and the question waits for a reviewer again until someone approves a new answer to it.
 
 Approvals given while reuse is off are not reused later: only answers drafted with reuse on are recorded for it.
 
