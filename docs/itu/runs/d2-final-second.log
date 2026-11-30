@@ -1,0 +1,25 @@
+open-data: knowledge base uae (1030 passages); 7 scenarios x 10 runs; open data: Open data: local database
+D2  Residence permit renewals, ICP
+    expect: the answer states 3763072 residence permit renewals (2025), cites dalil.open_icp_transactions, the checker's rerun returns the value, and the lookup ran on the local database
+    run  1: PASS    6.3s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: ICP handles 3,763,072 residence permit renewals in 2025.
+    run  2: PASS    3.1s status=awaiting_review check=pass drafter=LLMDrafter
+            data: ICP handles 3763072 residence permit renewals in 2025.
+    run  3: PASS    5.2s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: ICP handles 3,763,072 residence permit renewals in 2025.
+    run  4: PASS    6.8s status=awaiting_review check=pass drafter=LLMDrafter
+            data: ICP handles 3763072 residence permit renewals in 2025.
+    run  5: PASS    5.0s status=awaiting_review check=pass_with_cuts drafter=LLMDrafter
+            data: ICP handles 3,763,072 residence permit renewals in 2025.
+    run  6: PASS    9.6s status=awaiting_review check=pass drafter=LLMDrafter
+            data: The ICP handles 3,763,072 residence permit renewals in 2025.
+    run  7: PASS    5.5s status=awaiting_review check=pass drafter=LLMDrafter
+            data: ICP handles 3763072 residence permit renewals in 2025.
+    run  8: PASS    3.0s status=awaiting_review check=pass drafter=LLMDrafter
+            data: ICP handles 3763072 residence permit renewals in 2025.
+    run  9: PASS    4.5s status=awaiting_review check=pass drafter=LLMDrafter
+            data: The ICP handles 3,763,072 residence permit renewals in 2025.
+    run 10: PASS    6.8s status=awaiting_review check=pass drafter=LLMDrafter
+            data: ICP handles 3763072 residence permit renewals in 2025.
+    D2: 10 of 10
+summary: D2 10/10; 10/10 runs behaved as expected; evidence in build/scenarios/open-data

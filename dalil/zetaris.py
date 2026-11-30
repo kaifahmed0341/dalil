@@ -4,7 +4,7 @@ It logs in through the web UI's proxy with the admin user ID and password, or
 uses an API key when ZETARIS_API_KEY and ZETARIS_ORG_ID are set, then runs one
 Lightning SQL statement per call and returns the rows. Standard library only.
 
-Credentials come from an env file (default: ~/.config/lfg/credentials/zetaris-local.env,
+Credentials come from an env file (default: ~/.config/dalil/zetaris.env,
 or the path in DALIL_ZETARIS_ENV). Variables already set in the process
 environment win over the file. Nothing in this module prints or logs a secret.
 
@@ -24,7 +24,7 @@ from typing import Any, Iterable, Mapping
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-DEFAULT_ENV_FILE = Path("~/.config/lfg/credentials/zetaris-local.env").expanduser()
+DEFAULT_ENV_FILE = Path("~/.config/dalil/zetaris.env").expanduser()
 DEFAULT_UI_URL = "http://127.0.0.1:13000"
 
 # Where the loader stages files. This directory is inside the `customer-data`

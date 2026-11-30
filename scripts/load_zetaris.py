@@ -251,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--manifest", type=Path, default=MANIFEST, help="used for a stand-in when --documents is missing")
     ap.add_argument("--passages", type=Path, default=PASSAGES, help="passages.jsonl from scripts/build_passages.py, loaded when present")
     ap.add_argument("--database", default=DATABASE)
-    ap.add_argument("--env-file", help="Zetaris credentials file (default: DALIL_ZETARIS_ENV or ~/.config/lfg/credentials/zetaris-local.env)")
+    ap.add_argument("--env-file", help="Zetaris credentials file (default: DALIL_ZETARIS_ENV or ~/.config/dalil/zetaris.env)")
     ap.add_argument("--csv", action="append", default=[], metavar="TABLE=PATH",
                     help="register one more open-data CSV with a header row, added to data/open/tables.csv (repeatable)")
     ap.add_argument("--no-open", action="store_true", help="skip the committed open-data tables in data/open/tables.csv")

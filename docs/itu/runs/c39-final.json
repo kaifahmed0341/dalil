@@ -1,0 +1,147 @@
+{
+ "summary": {
+  "questions": 1,
+  "runs": 5,
+  "answers": 5,
+  "answered": 3,
+  "found": 3,
+  "clean": 3,
+  "claims_kept": 7,
+  "claims_right": 7,
+  "data_only_claims": 0,
+  "claim_precision": 1.0,
+  "seconds_median": 63.1,
+  "prompt_tokens_median": 4,
+  "output_tokens_median": 670,
+  "drafters": [
+   "ExtractiveDrafter",
+   "LLMDrafter"
+  ]
+ },
+ "results": [
+  {
+   "id": "c39",
+   "run": 1,
+   "seconds": 89.1,
+   "drafter": "ExtractiveDrafter",
+   "prompt_tokens": 4,
+   "output_tokens": 1400,
+   "prompt_ms": 57.708,
+   "output_ms": 42143.531,
+   "fallback_reason": "DraftError: model reply was not JSON",
+   "status": "awaiting_review",
+   "check": "pass",
+   "kept": 2,
+   "right": 2,
+   "cited_docs": [
+    [
+     "uae-unified-digital-platform-policy-ar"
+    ],
+    [
+     "uae-unified-digital-platform-policy-ar"
+    ]
+   ],
+   "data_only": 0,
+   "said_what_sources_do_not": 0,
+   "found": true,
+   "clean": true
+  },
+  {
+   "id": "c39",
+   "run": 2,
+   "seconds": 63.1,
+   "drafter": "LLMDrafter",
+   "prompt_tokens": 4,
+   "output_tokens": 670,
+   "prompt_ms": 76.435,
+   "output_ms": 19992.37,
+   "fallback_reason": "",
+   "status": "awaiting_review",
+   "check": "pass_with_cuts",
+   "kept": 0,
+   "right": 0,
+   "cited_docs": [],
+   "data_only": 0,
+   "said_what_sources_do_not": 0,
+   "found": false,
+   "clean": false
+  },
+  {
+   "id": "c39",
+   "run": 3,
+   "seconds": 15.7,
+   "drafter": "LLMDrafter",
+   "prompt_tokens": 4,
+   "output_tokens": 491,
+   "prompt_ms": 54.919,
+   "output_ms": 14876.452,
+   "fallback_reason": "",
+   "status": "awaiting_review",
+   "check": "pass_with_cuts",
+   "kept": 3,
+   "right": 3,
+   "cited_docs": [
+    [
+     "uae-unified-digital-platform-policy-ar"
+    ],
+    [
+     "uae-unified-digital-platform-policy-ar"
+    ],
+    [
+     "uae-unified-digital-platform-policy-ar"
+    ]
+   ],
+   "data_only": 0,
+   "said_what_sources_do_not": 0,
+   "found": true,
+   "clean": true
+  },
+  {
+   "id": "c39",
+   "run": 4,
+   "seconds": 85.1,
+   "drafter": "ExtractiveDrafter",
+   "prompt_tokens": 4,
+   "output_tokens": 1400,
+   "prompt_ms": 53.545,
+   "output_ms": 42095.231,
+   "fallback_reason": "DraftError: model reply was not JSON",
+   "status": "awaiting_review",
+   "check": "pass",
+   "kept": 2,
+   "right": 2,
+   "cited_docs": [
+    [
+     "uae-unified-digital-platform-policy-ar"
+    ],
+    [
+     "uae-unified-digital-platform-policy-ar"
+    ]
+   ],
+   "data_only": 0,
+   "said_what_sources_do_not": 0,
+   "found": true,
+   "clean": true
+  },
+  {
+   "id": "c39",
+   "run": 5,
+   "seconds": 8.2,
+   "drafter": "LLMDrafter",
+   "prompt_tokens": 4,
+   "output_tokens": 246,
+   "prompt_ms": 52.992,
+   "output_ms": 7398.735,
+   "fallback_reason": "",
+   "status": "awaiting_review",
+   "check": "pass_with_cuts",
+   "kept": 0,
+   "right": 0,
+   "cited_docs": [],
+   "data_only": 0,
+   "said_what_sources_do_not": 0,
+   "found": false,
+   "clean": false
+  }
+ ]
+}

@@ -1,0 +1,150 @@
+{
+ "summary": {
+  "questions": 1,
+  "runs": 5,
+  "answers": 5,
+  "answered": 4,
+  "found": 4,
+  "clean": 4,
+  "claims_kept": 8,
+  "claims_right": 8,
+  "data_only_claims": 0,
+  "claim_precision": 1.0,
+  "seconds_median": 17.3,
+  "prompt_tokens_median": 4,
+  "output_tokens_median": 483,
+  "drafters": [
+   "LLMDrafter"
+  ]
+ },
+ "results": [
+  {
+   "id": "c39",
+   "run": 1,
+   "seconds": 21.7,
+   "drafter": "LLMDrafter",
+   "prompt_tokens": 1365,
+   "output_tokens": 483,
+   "prompt_ms": 4753.523,
+   "output_ms": 14739.976,
+   "fallback_reason": "",
+   "status": "awaiting_review",
+   "check": "pass_with_cuts",
+   "kept": 1,
+   "right": 1,
+   "cited_docs": [
+    [
+     "uae-unified-digital-platform-policy-ar"
+    ]
+   ],
+   "data_only": 0,
+   "said_what_sources_do_not": 0,
+   "found": true,
+   "clean": true
+  },
+  {
+   "id": "c39",
+   "run": 2,
+   "seconds": 15.9,
+   "drafter": "LLMDrafter",
+   "prompt_tokens": 4,
+   "output_tokens": 492,
+   "prompt_ms": 80.774,
+   "output_ms": 14974.374,
+   "fallback_reason": "",
+   "status": "awaiting_review",
+   "check": "pass_with_cuts",
+   "kept": 3,
+   "right": 3,
+   "cited_docs": [
+    [
+     "uae-unified-digital-platform-policy-ar"
+    ],
+    [
+     "uae-unified-digital-platform-policy-ar"
+    ],
+    [
+     "uae-unified-digital-platform-policy-ar"
+    ]
+   ],
+   "data_only": 0,
+   "said_what_sources_do_not": 0,
+   "found": true,
+   "clean": true
+  },
+  {
+   "id": "c39",
+   "run": 3,
+   "seconds": 17.3,
+   "drafter": "LLMDrafter",
+   "prompt_tokens": 4,
+   "output_tokens": 542,
+   "prompt_ms": 54.469,
+   "output_ms": 16455.886,
+   "fallback_reason": "",
+   "status": "awaiting_review",
+   "check": "pass_with_cuts",
+   "kept": 1,
+   "right": 1,
+   "cited_docs": [
+    [
+     "uae-unified-digital-platform-policy-ar"
+    ]
+   ],
+   "data_only": 0,
+   "said_what_sources_do_not": 0,
+   "found": true,
+   "clean": true
+  },
+  {
+   "id": "c39",
+   "run": 4,
+   "seconds": 8.5,
+   "drafter": "LLMDrafter",
+   "prompt_tokens": 4,
+   "output_tokens": 246,
+   "prompt_ms": 54.525,
+   "output_ms": 7643.014,
+   "fallback_reason": "",
+   "status": "awaiting_review",
+   "check": "pass_with_cuts",
+   "kept": 0,
+   "right": 0,
+   "cited_docs": [],
+   "data_only": 0,
+   "said_what_sources_do_not": 0,
+   "found": false,
+   "clean": false
+  },
+  {
+   "id": "c39",
+   "run": 5,
+   "seconds": 58.0,
+   "drafter": "LLMDrafter",
+   "prompt_tokens": 4,
+   "output_tokens": 477,
+   "prompt_ms": 78.685,
+   "output_ms": 14427.779,
+   "fallback_reason": "",
+   "status": "awaiting_review",
+   "check": "pass_with_cuts",
+   "kept": 3,
+   "right": 3,
+   "cited_docs": [
+    [
+     "uae-unified-digital-platform-policy-ar"
+    ],
+    [
+     "uae-unified-digital-platform-policy-ar"
+    ],
+    [
+     "uae-unified-digital-platform-policy-ar"
+    ]
+   ],
+   "data_only": 0,
+   "said_what_sources_do_not": 0,
+   "found": true,
+   "clean": true
+  }
+ ]
+}
