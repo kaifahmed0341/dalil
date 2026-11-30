@@ -295,3 +295,16 @@ def test_a_pipeline_built_directly_ignores_the_environment(store, passages, monk
     assert p.reuse_approved is False
     rec = p.answer(Q)
     assert "reuse_skipped" not in kinds(store, rec.id)
+
+
+def test_a_committed_reuse_never_falls_back_to_the_normal_path(store, passages, monkeypatch):
+    p = make(store, passages)
+    approved(p)
+
+    def broken(*a, **k):
+        raise RuntimeError("read failed")
+    monkeypatch.setattr(store, "get", broken)
+    rec = p.answer(Q)
+    monkeypatch.undo()
+    assert rec.status == "reused" and rec.check["status"]
+    assert kinds(store, rec.id) == ["screened", "reused", "delivered"]

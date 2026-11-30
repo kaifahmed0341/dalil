@@ -192,9 +192,11 @@ class Store:
 
     def reuse(self, question_id: str, source: dict[str, Any], fingerprint: str) -> None:
         """Answer question_id with the approved source's record, unchanged, in
-        one transaction, and log the reuse and the delivery."""
+        one write-locked transaction, and log the reuse and the delivery.
+        Returns the copied record."""
         sid = source["source_id"]
         with self._conn() as c:
+            c.execute("BEGIN IMMEDIATE")  # a concurrent stop cannot land between the checks and the copy
             rec = c.execute('SELECT retrieval, data, draft, "check" FROM records WHERE question_id = ?',
                             (sid,)).fetchone()
             status = c.execute("SELECT status FROM questions WHERE id = ?", (sid,)).fetchone()
@@ -214,6 +216,7 @@ class Store:
                       (question_id, now(), "reused", json.dumps(detail, ensure_ascii=False)))
             c.execute("INSERT INTO audit_events (question_id, at, kind, detail) VALUES (?, ?, ?, ?)",
                       (question_id, now(), "delivered", json.dumps({"reused_from": sid})))
+        return {k: json.loads(rec[k]) for k in ("retrieval", "data", "draft", "check")}
 
     def stop_reuse(self, question_id: str, reviewer: str, note: str = "") -> str:
         """Stop reusing approved answers to this exact question. question_id is
@@ -225,6 +228,7 @@ class Store:
             raise ReviewError("reviewer is required")
         at = now()
         with self._conn() as c:
+            c.execute("BEGIN IMMEDIATE")  # no approval lands between finding and stopping them
             row = c.execute("SELECT status FROM questions WHERE id = ?", (question_id,)).fetchone()
             if row is None:
                 raise KeyError(question_id)

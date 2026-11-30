@@ -167,10 +167,18 @@ class Pipeline:
         self.fingerprint = fingerprint
         self._kb_files: tuple[Any, Any, Any] | None = None
 
+    @property
+    def _hashed_open_data(self) -> bool:
+        """Whether the fingerprint covers an open-data folder."""
+        return bool(self._kb_files and self._kb_files[2])
+
     @classmethod
     def from_build(cls, store: Store | None = None, passages_path: Path | str = DEFAULT_PASSAGES,
                    open_data_dir: Path | str | None = None, **kwargs: Any) -> "Pipeline":
         kwargs.setdefault("reuse_approved", reuse.enabled())
+        if open_data_dir is None and kwargs.get("zetaris_factory", default_data_source) is default_data_source:
+            from dalil import datasource  # the folder the default local source reads
+            open_data_dir = datasource.open_data_dir()
         p = cls(store or Store(), make_retriever(passages_path), load_passages(passages_path), **kwargs)
         p._kb_files = (kwargs.get("manifest"), passages_path, open_data_dir)
         p.refresh_fingerprint()
@@ -416,12 +424,15 @@ class Pipeline:
         self.store.event(qid, "screened", {"flags": screened.flags})
         if self.reuse_approved:
             try:
-                reused = self._reuse(qid, screened)
+                # Nothing is written until the copy commits, so a failure here
+                # leaves the question free to take the normal path.
+                copied = self._reuse(qid, screened)
             except Exception as e:  # never let reuse stop the normal path
                 self.store.event(qid, "reuse_skipped", {"why": f"reuse check failed ({type(e).__name__})"})
-                reused = None
-            if reused is not None:
-                return reused
+                copied = None
+            if copied is not None:  # delivered: never fall back after this
+                return Record(qid, screened.redacted_question, screened.flags, "reused", copied["retrieval"],
+                              copied["data"], copied["draft"], copied["check"])
         try:
             return self._answer(qid, screened)
         except Exception as e:
@@ -439,9 +450,9 @@ class Pipeline:
             return "the question gets a fixed reply"
         return ""
 
-    def _reuse(self, qid: str, screened: safety.ScreenResult) -> Record | None:
-        """Answer from an earlier approval of the same question, or log why not
-        and return None for the normal path."""
+    def _reuse(self, qid: str, screened: safety.ScreenResult) -> dict[str, Any] | None:
+        """Answer from an earlier approval of the same question and return the
+        copied record, or log why not and return None for the normal path."""
         q = screened.redacted_question
         why = self._reusable_question(screened)
         found = None
@@ -464,10 +475,7 @@ class Pipeline:
         if why:
             self.store.event(qid, "reuse_skipped", {"why": why, **({"source_id": found["source_id"]} if found else {})})
             return None
-        self.store.reuse(qid, found, self.fingerprint)
-        rec = self.store.get(qid) or {}
-        return Record(qid, q, screened.flags, "reused", rec.get("retrieval", []), rec.get("data", []),
-                      rec.get("draft", []), rec.get("check") or {})
+        return self.store.reuse(qid, found, self.fingerprint)
 
     def _mark_reusable(self, qid: str, q: str, screened: safety.ScreenResult, status: str,
                        check: dict[str, Any], data: list[dict[str, Any]]) -> None:
@@ -479,7 +487,8 @@ class Pipeline:
             if not self.fingerprint or status != "awaiting_review" or self._reusable_question(screened) \
                     or not reuse.key(q) \
                     or any(s.get("kept") and s.get("kind") == "refusal" for s in check.get("sentences") or []) \
-                    or any(d.get("rows") and d.get("source") != "local" for d in data):
+                    or any(d.get("rows") and (d.get("source") != "local" or not self._hashed_open_data)
+                           for d in data):
                 return
             self.store.mark_reusable(qid, self.kb_id, reuse.key(q), lang.language(q), self.fingerprint)
         except Exception as e:
