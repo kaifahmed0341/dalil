@@ -639,7 +639,9 @@ class Verifier:
             # Negations count as one class: "cannot" is backed by a source's "will not".
             # "No." in "Law No. 45" is a law reference, not a negation.
             added = sorted(_negations(_words(_without_idioms(_LAW_NUMBER.sub(" ", text)))))
-            backing = _negations(_words(evidence))
+            # A cited law's title is in the evidence; its "No." in "Law No. 45"
+            # is a law reference, not a negation, here as in the claim.
+            backing = _negations(_words(_LAW_NUMBER.sub(" ", evidence)))
             if not backing and added and set(added) <= _AR_SOFT_NEGATIONS:
                 # "غير" can be "non-" and "دون" "under"; English that says so backs them.
                 words = _words(evidence)
@@ -679,7 +681,7 @@ class Verifier:
         if share < SUPPORT_MIN:
             problems.append(f"its English version is not supported by its sources (key words found: {share:.0%})")
         en_neg = _negations(_words(_without_idioms(_LAW_NUMBER.sub(" ", en))))
-        if en_neg and not _negations(_words(evidence)):
+        if en_neg and not _negations(_words(_LAW_NUMBER.sub(" ", evidence))):
             problems.append("its English version adds a negation its sources do not have: " + ", ".join(sorted(en_neg)))
         # Every number of the English version must be in the claim too. One and
         # two are left out: Arabic often says them in the noun itself, "سنة"

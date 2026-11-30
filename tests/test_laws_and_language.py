@@ -988,3 +988,34 @@ def test_a_law_number_in_the_english_version_is_not_a_dropped_number():
                                 "text_en": "Under Law No. 33 of 2021, the notice period must not be less than 30 days.",
                                 "citations": [{"passage_id": p["passage_id"], "quote": p["text"]}]})
     assert not dropped.kept and "English version has: 30" in " ".join(dropped.reasons)
+
+
+# --- review of 30 November: a law title's "No." is not a negation -------------------------
+
+
+TITLED = passage("sample-decree-law-45-2021:p2:1", "The provisions of this Decree-Law apply to the processing of "
+                 "personal data inside the State.", page=2, kind="pdf")
+TITLED_LAW = {"sample-decree-law-45-2021": "Federal Decree by Law No. (45) of 2021"}
+
+
+@pytest.mark.parametrize("claim, kept", [
+    ("The Decree-Law applies to the processing of personal data inside the State.", True),
+    ("The Decree-Law does not apply to the processing of personal data inside the State.", False),
+])
+def test_a_titled_law_does_not_back_a_reversed_claim(claim, kept):
+    v = Verifier({TITLED["passage_id"]: TITLED}, titles=TITLED_LAW)
+    check = v.check_sentence({"text": claim, "citations": [{"passage_id": TITLED["passage_id"],
+                                                            "quote": TITLED["text"]}]})
+    assert check.kept is kept, check.reasons
+    if not kept:
+        assert "negation" in check.reasons[0]
+
+
+def test_a_titled_law_does_not_back_a_reversed_english_version():
+    v = Verifier({TITLED["passage_id"]: TITLED}, titles=TITLED_LAW, similarity=lambda c, w: [0.9 for _ in w])
+    check = v.check_sentence({
+        "text": "لا تطبق أحكام هذا المرسوم بقانون على معالجة البيانات الشخصية داخل الدولة.",
+        "text_en": "The provisions of this Decree-Law do not apply to the processing of personal data inside the State.",
+        "citations": [{"passage_id": TITLED["passage_id"], "quote": TITLED["text"]}]})
+    assert not check.kept
+    assert any("negation" in r for r in check.reasons), check.reasons
