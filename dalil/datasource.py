@@ -333,7 +333,11 @@ def resolve(environ: Mapping[str, str] | None = None, zetaris_timeout: float = 3
     why = ""
     if mode in ("auto", "zetaris") and (mode == "zetaris" or zetaris_configured(environ)):
         try:
-            source = ZetarisSource(timeout=zetaris_timeout)
+            from dalil import zetaris as z
+
+            # The client reads the same environment this choice was made from,
+            # not the process's own, so a test or caller environment is obeyed.
+            source = ZetarisSource(client=z.Client(config=z.load_config(environ=environ), timeout=zetaris_timeout))
             source.ping()
             return source, ""
         except Exception as e:  # ZetarisError messages carry no credentials

@@ -174,6 +174,13 @@ def test_zetaris_mode_never_falls_back(tmp_path):
     assert source is None and "Zetaris unreachable" in why
 
 
+def test_zetaris_mode_reads_the_environment_it_was_given(tmp_path, monkeypatch):
+    """The client is built from the environment passed to resolve(), not the process's own."""
+    monkeypatch.setenv("DALIL_ZETARIS_ENV", str(tmp_path / "process-only.env"))  # missing on purpose
+    source, why = ds.resolve(env(tmp_path, DALIL_OPEN_DATA="zetaris"))
+    assert source is None and "Zetaris unreachable" in why and "not found" not in why
+
+
 def test_local_and_off_modes(tmp_path):
     assert ds.resolve(env(tmp_path, DALIL_OPEN_DATA="local"))[0].kind == "local"
     source, why = ds.resolve(env(tmp_path, DALIL_OPEN_DATA="off"))
