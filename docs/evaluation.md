@@ -99,7 +99,7 @@ Measured on the same laptop and model servers, on the code of commit `e355e5c`, 
 
 **Reuse off, the default.** Nothing a resident or reviewer sees changes.
 
-- Tests: 489 passed and 1 skipped: the 472 from before, unchanged except that two tests that pin the app's response now also expect the new `review_mode`, `reused_from` and `reuse_stopped` fields, plus 17 new tests.
+- Tests: 497 passed and 1 skipped at the pull request's head: the 472 from before, unchanged except that two tests that pin the app's response now also expect the new `review_mode`, `reused_from`, `reuse_stopped` and `reusable` fields, plus 25 new tests in `tests/test_reuse.py`. At `e355e5c`, where the runs below were first taken, it was 489 passed and 1 skipped.
 - Seven ITU scenarios, once each: English 10 of 10 steps, Arabic 10 of 10 steps.
 - The ten questions on the live-demo card (the UK question and nine UAE ones), once each on main and once on this code: all ten waited for a reviewer on both, with nothing held. Kept sentences were the same on nine; the Golden Visa family question kept 4 here and 1 on main, which is the writer's run-to-run variation. A question with reuse off never records a reuse step.
 

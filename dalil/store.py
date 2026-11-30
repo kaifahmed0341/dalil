@@ -186,11 +186,21 @@ class Store:
                 "WHERE k.kb = ? AND k.key = ? ORDER BY r.at DESC, r.rowid DESC LIMIT 1", (kb, key)).fetchone()
         if row is None:
             return None
+        decision = row["decision"]
+        if decision == "approve":
+            # A later rejection of the same question counts too, even when that
+            # answer was never recorded for reuse (drafted with reuse off, or not eligible).
+            from dalil.reuse import key as reuse_key
+            with self._conn() as c:
+                later = c.execute("SELECT q.question_redacted FROM reviews r JOIN questions q ON q.id = r.question_id "
+                                  "WHERE r.decision = 'reject' AND r.at > ?", (row["at"],)).fetchall()
+            if any(reuse_key(r["question_redacted"]) == key for r in later):
+                decision = "reject"
         return {"source_id": row["question_id"], "language": row["language"], "fingerprint": row["fingerprint"],
-                "decision": row["decision"], "reviewer": row["reviewer"], "approved_at": row["at"],
+                "decision": decision, "reviewer": row["reviewer"], "approved_at": row["at"],
                 "stopped": bool(row["stopped"])}
 
-    def reuse(self, question_id: str, source: dict[str, Any], fingerprint: str) -> None:
+    def reuse(self, question_id: str, source: dict[str, Any], fingerprint: str) -> dict[str, Any]:
         """Answer question_id with the approved source's record, unchanged, in
         one write-locked transaction, and log the reuse and the delivery.
         Returns the copied record."""

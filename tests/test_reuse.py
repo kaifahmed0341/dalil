@@ -81,7 +81,7 @@ def test_fingerprint_changes_with_any_file(tmp_path):
     assert first == reuse.fingerprint(m, ps, od)
     (od / ".DS_Store").write_bytes(b"ignored")
     assert first == reuse.fingerprint(m, ps, od)
-    for path, text in ((m, "file,sha256\na.html,222\n"), (ps, '{"passage_id": "b"}\n'), (od / "t.csv", "x\n2\n")):
+    for path, text in ((m, "file,sha256\na.html,222\n"), (m, "file,sha256,title\na.html,111,New title\n"), (ps, '{"passage_id": "b"}\n'), (od / "t.csv", "x\n2\n")):
         old = path.read_text(encoding="utf-8")
         path.write_text(text, encoding="utf-8")
         assert reuse.fingerprint(m, ps, od) != first
@@ -308,3 +308,28 @@ def test_a_committed_reuse_never_falls_back_to_the_normal_path(store, passages, 
     monkeypatch.undo()
     assert rec.status == "reused" and rec.check["status"]
     assert kinds(store, rec.id) == ["screened", "reused", "delivered"]
+
+
+def test_a_later_rejection_of_an_unrecorded_answer_blocks_reuse(store, passages):
+    p = make(store, passages)
+    approved(p)
+    later = make(store, passages, on=False).answer(Q)  # drafted with reuse off: never recorded
+    store.review(later.id, "reject", "Omar", "the guidance changed")
+    rec = p.answer(Q)
+    assert rec.status == "awaiting_review"
+    assert store.get(rec.id)["audit"][1]["detail"]["why"] == "the newest review of this question rejected it"
+
+
+def test_open_data_is_hashed_again_when_the_source_loads_it(tmp_path, store, passages):
+    od = tmp_path / "open"
+    od.mkdir()
+    (od / "t.csv").write_text("x\n1\n", encoding="utf-8")
+    p = make(store, passages, fp=None)
+    p._kb_files = (None, None, od)
+    p.refresh_fingerprint()
+    first = p.fingerprint
+    (od / "t.csv").write_text("x\n2\n", encoding="utf-8")
+    from conftest import FakeZetaris
+    p.zetaris_factory = lambda: FakeZetaris()
+    p.data_source()
+    assert p.fingerprint != first

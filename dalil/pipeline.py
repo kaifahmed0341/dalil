@@ -24,7 +24,7 @@ from dalil.draft import (FEE_CAVEAT, LAW_CAVEAT, WEAK_REFUSAL, Drafter, Extracti
                          refusal)
 from dalil.opendata import RULES, DataResult, match_rules, run_rules
 from dalil.retrieve import Hit, Searcher, make_retriever, tokenize
-from dalil.store import Store
+from dalil.store import ReviewError, Store
 from dalil.hmem import Guidance, guidance
 from dalil.laws import is_scope_question, law_refs, scope_passages
 from dalil.subjects import names_subject, subject_docs, title_terms
@@ -166,6 +166,7 @@ class Pipeline:
         self.kb_id = kb_id
         self.fingerprint = fingerprint
         self._kb_files: tuple[Any, Any, Any] | None = None
+        self._documents_hash: str | None = None
 
     @property
     def _hashed_open_data(self) -> bool:
@@ -184,11 +185,16 @@ class Pipeline:
         p.refresh_fingerprint()
         return p
 
-    def refresh_fingerprint(self) -> None:
-        """Hash the knowledge base's files, when reuse is on. Called once, when
-        the pipeline loads them; never per question."""
-        if self.reuse_approved and self._kb_files is not None:
-            self.fingerprint = reuse.fingerprint(*self._kb_files)
+    def refresh_fingerprint(self, open_data_only: bool = False) -> None:
+        """Hash the knowledge base's files, when reuse is on: the documents and
+        passages once, when the pipeline loads them, and the open-data files
+        again each time the open-data source loads them. Never per question."""
+        if not self.reuse_approved or self._kb_files is None:
+            return
+        manifest, passages, open_data_dir = self._kb_files
+        if not open_data_only or self._documents_hash is None:
+            self._documents_hash = reuse.documents_hash(manifest, passages)
+        self.fingerprint = reuse.combine(self._documents_hash, reuse.open_data_hash(open_data_dir))
 
     @property
     def review_mode(self) -> dict[str, Any]:
@@ -234,6 +240,8 @@ class Pipeline:
         except Exception as e:  # neither source puts credentials in its messages
             return None, f"Open data source unreachable; lookup skipped ({type(e).__name__}: {str(e)[:160]})"
         self._zetaris = source
+        # The local database has just read the open-data files: hash what it read.
+        self.refresh_fingerprint(open_data_only=True)
         return source, ""
 
     # The old name, for callers written before the local database existed.
@@ -427,6 +435,9 @@ class Pipeline:
                 # Nothing is written until the copy commits, so a failure here
                 # leaves the question free to take the normal path.
                 copied = self._reuse(qid, screened)
+            except ReviewError as e:  # the approval changed after the lookup, e.g. a reviewer stopped it
+                self.store.event(qid, "reuse_skipped", {"why": str(e)})
+                copied = None
             except Exception as e:  # never let reuse stop the normal path
                 self.store.event(qid, "reuse_skipped", {"why": f"reuse check failed ({type(e).__name__})"})
                 copied = None
