@@ -189,12 +189,12 @@ def boundaries(text: str, kind: str) -> tuple[dict[int, int], list[tuple[int, st
         if not stripped:
             continue
         label = article_heading(stripped)
-        if label is None and kind == "html" and i + 1 < len(lines) and is_heading_line(stripped):
+        if label is None and kind in ("html", "text") and i + 1 < len(lines) and is_heading_line(stripped):
             label = stripped
         if label is not None:
             headings.append((_skip_space(text, ls), label))
             mark(ls, HEADING)
-        elif kind == "html" or prev_heading:
+        elif kind in ("html", "text") or prev_heading:
             mark(ls, PARAGRAPH)
         else:
             tail = prev_line.rstrip().rstrip(_CLOSERS)

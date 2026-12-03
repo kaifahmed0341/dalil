@@ -1,0 +1,23 @@
+{
+ "id": "hr-sample",
+ "name": "Company HR policies (sample)",
+ "country": "Example Company",
+ "audience": "employees of an example company",
+ "ask_label": "Ask about a company HR policy (sample documents)",
+ "example_question": "For example: How many days of annual leave do I get?",
+ "description": "Sample documents written for the Dalil demo: five short HR policies of an invented company (annual leave, notice periods, sick leave, remote work, expenses). Dalil builds and updates this knowledge base from the folder below by itself; nothing is built by hand.",
+ "sources": {"folder": "kb/hr-sample/policies", "check_every_seconds": 5},
+ "open_data": null,
+ "review_memory": false,
+ "screener": {
+  "id_formats": [
+   {"name": "email", "placeholder": "[EMAIL]", "pattern": "\\b[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+\\b"},
+   {"name": "employee_number", "placeholder": "[EMPLOYEE NUMBER]", "ignore_case": true, "pattern": "\\bEMP[-\\s]?\\d{4,8}\\b"}
+  ],
+  "refusal_text": "I can't help with getting around company policy.",
+  "refusal_follow_up": "For your real options, talk to your line manager or to HR.",
+  "personal_data_caveat": "Don't share employee numbers or personal details here; check your own records with HR."
+ },
+ "licence": "Sample documents written for the Dalil demo, Apache 2.0 with the code.",
+ "attribution": "Sample documents written for the Dalil demo."
+}

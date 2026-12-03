@@ -137,7 +137,8 @@ class Pipeline:
                  zetaris_factory: Callable[[], Any] | None = default_data_source, k: int = K,
                  memory: Any = None, screener: safety.Screener | None = None,
                  rules: tuple[Any, ...] = RULES, manifest: Path | str | None = None, redraft: bool = True,
-                 reuse_approved: bool | None = None, kb_id: str = "default", fingerprint: str | None = None):
+                 reuse_approved: bool | None = None, kb_id: str = "default", fingerprint: str | None = None,
+                 doc_versions: Mapping[str, str] | None = None):
         self.store = store
         self.retriever = retriever
         self.passages = passages
@@ -167,6 +168,13 @@ class Pipeline:
         self.kb_id = kb_id
         self.fingerprint = fingerprint
         self._kb_files: tuple[Any, Any, Any] | None = None
+        # doc_id -> SHA-256 of each document this pipeline answers from, for a
+        # knowledge base kept current from its sources (dalil/updates.py). Fixed
+        # for the life of this pipeline: an update builds a new one.
+        self.doc_versions: dict[str, str] = dict(doc_versions or {})
+        # For a knowledge base with a source folder: whether the folder differs
+        # from the version in use, asked before an approved answer is reused.
+        self.sources_changed: Callable[[], bool] | None = None
         self._documents_hash: str | None = None
 
     @property
@@ -224,8 +232,19 @@ class Pipeline:
         kwargs.setdefault("rules", RULES if profile.open_data_rules else ())
         kwargs.setdefault("manifest", profile.manifest)
         kwargs.setdefault("kb_id", profile.id)
-        return cls.from_build(store or Store(profile.store), passages_path=profile.passages,
-                              open_data_dir=profile.open_data_dir, **kwargs)
+        if getattr(profile, "sources", None) is not None and "doc_versions" not in kwargs:
+            from dalil.corpus import CorpusError, doc_id, load_manifest
+            try:
+                kwargs["doc_versions"] = {doc_id(r["file"]): r["sha256"] for r in load_manifest(profile.manifest)}
+            except CorpusError:
+                kwargs["doc_versions"] = {}
+        p = cls.from_build(store or Store(profile.store), passages_path=profile.passages,
+                           open_data_dir=profile.open_data_dir, **kwargs)
+        if getattr(profile, "sources", None) is not None and profile.sources.folder is not None:
+            from dalil.updates import Updater
+            updater = Updater(profile)
+            p.sources_changed = lambda: updater.folder_changed(p.doc_versions)
+        return p
 
     def data_source(self) -> tuple[Any, str]:
         """The open-data source and "", or None and why it is unavailable."""
@@ -494,6 +513,13 @@ class Pipeline:
                 why = "the approved answer is in another language"
             elif found["fingerprint"] != self.fingerprint:
                 why = "the knowledge base changed since the approval"
+            elif self.doc_versions and self._kb_files and \
+                    reuse.documents_hash(self._kb_files[0], self._kb_files[1]) != self._documents_hash:
+                # The files on disk changed and the new version is not in use yet.
+                why = "the documents changed on disk; the new version is being loaded"
+            elif self.sources_changed is not None and self.sources_changed():
+                # A source file changed and the next check has not picked it up yet.
+                why = "a source document changed; the new version is being loaded"
         if why:
             self.store.event(qid, "reuse_skipped", {"why": why, **({"source_id": found["source_id"]} if found else {})})
             return None
@@ -546,6 +572,10 @@ class Pipeline:
                 "search_ms": searched,
                 **({"store": "+".join(stores), "searches": searches} if stores else {}),
             })
+            if self.doc_versions:
+                # Which version of each document this answer was drafted from.
+                self.store.event(qid, "document_versions", {
+                    "versions": {d: self.doc_versions.get(d, "") for d in sorted({h.doc_id for h in hits})}})
             # Open data answers how many or how much. A question that only
             # mentions a subject a rule covers, such as "Can I get my Emirates
             # ID within 24 hours?", gets no yearly count it did not ask for.

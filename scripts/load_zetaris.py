@@ -95,7 +95,10 @@ def standin_documents(manifest: Path) -> list[dict[str, Any]]:
         docs = []
         for row in rows:
             doc = {k: row.get(k) for k in DOC_FIELDS if k in row}
-            doc.update(doc_id=doc_id(row["file"]), kind=doc_kind(row["file"]))
+            kind = doc_kind(row["file"])
+            if kind not in ("html", "pdf"):  # the Zetaris tables hold the UAE corpus's two formats
+                raise CorpusError(f"unsupported file type for Zetaris: {row['file']}")
+            doc.update(doc_id=doc_id(row["file"]), kind=kind)
             doc["pages"] = [{"page": 1, "text": f"[stand-in page, no extracted text] {row['title']}"}]
             docs.append(doc)
     except CorpusError as e:

@@ -1,0 +1,9 @@
+{
+ "name": "hr-sample-update",
+ "description": "One number in a policy file changes while Dalil runs. The watcher picks it up, the same question then answers with the new number and cites the new sentence, and the answer approved before the change still shows the old text with a note that the document has changed since. Runs on a copy of the policies under build/, never on kb/hr-sample/policies itself. Written 3 December 2026, before the first run. Run with: uv run python scripts/run_update_scenario.py",
+ "question": "How many days of paid annual leave do full-time employees get?",
+ "file": "annual-leave.md",
+ "before": "25 working days",
+ "after": "28 working days",
+ "doc_id": "annual-leave"
+}

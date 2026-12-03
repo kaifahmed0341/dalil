@@ -140,11 +140,46 @@ class KnowledgeBase:
     manifest: dict[str, str]
     corpus: Path | None
     labels: Mapping[str, str] = field(default_factory=dict)  # ask_label, example_question
+    profile: Any = None  # dalil.kb.Profile, when loaded from one
+    files_hash: str = ""  # the manifest and passages this was loaded from
+
+    @property
+    def updater(self) -> Any:
+        """The updater for a knowledge base kept current from its sources, else None."""
+        if self.profile is None or getattr(self.profile, "sources", None) is None:
+            return None
+        from dalil.updates import Updater
+        return Updater(self.profile)
 
     def summary(self) -> dict[str, Any]:
-        return {"id": self.id, "name": self.name, "country": self.country,
-                "documents": len(self.documents) or len(self.manifest), "passages": len(self.pipeline.passages),
-                **self.labels}
+        out = {"id": self.id, "name": self.name, "country": self.country,
+               "documents": len(self.documents) or len(self.manifest), "passages": len(self.pipeline.passages),
+               **self.labels}
+        updater = self.updater
+        if updater is not None:
+            state = updater.state()
+            out["updates"] = {"last_check": state.get("last_check"), "last_change": state.get("last_change"),
+                              "sources": self.profile.sources.summary()}
+        return out
+
+    def page(self, did: str, page: int, version: str | None = None) -> tuple[Mapping[str, Any], str] | None:
+        """(document, its page text) now, or as it was at `version` when that version was kept."""
+        updater = self.updater
+        if version and updater is None:
+            return None  # this knowledge base keeps no versions
+        if version and updater is not None:
+            doc = updater.version(did, version)
+            if doc is None:
+                return None
+            pages = {int(p["page"]): p.get("text") or "" for p in doc.get("pages") or []}
+            if page not in pages:
+                return None
+            return {"title": display_title(doc.get("title")), "publisher": doc.get("publisher"),
+                    "source_url": doc.get("source_url")}, pages[page]
+        doc = self.documents.get(did)
+        if doc is None or page not in doc["pages"]:
+            return None
+        return doc, doc["pages"][page]
 
 
 class Library:
@@ -163,6 +198,8 @@ class Library:
         self.choices = dict(choices or {active.id: active.summary()})
         self.build = build
         self._lock = threading.Lock()
+        self._refresh_locks: dict[str, threading.Lock] = {}
+        self._locks_lock = threading.Lock()
 
     def switch(self, kb_id: str) -> KnowledgeBase:
         with self._lock:
@@ -186,6 +223,125 @@ class Library:
                     print(f"warning: knowledge base {kb_id} not preloaded ({type(e).__name__}: {e})",
                           file=sys.stderr)
 
+    SWAP_WAIT = 5.0
+    REFRESH_WAIT = 30.0
+
+    def replace(self, kb: KnowledgeBase) -> bool:
+        """Put a newly built version of a loaded knowledge base in place. A
+        question already running keeps the version it started with. Waits at
+        most SWAP_WAIT seconds for the lock; False when it could not."""
+        if not self._lock.acquire(timeout=self.SWAP_WAIT):
+            return False
+        try:
+            was_active = self.active.id == kb.id
+            self.loaded[kb.id] = kb
+            if was_active:
+                self.active = kb
+            if kb.id in self.choices:
+                self.choices[kb.id] = {**self.choices[kb.id], **kb.summary()}
+            return True
+        finally:
+            self._lock.release()
+
+    def refresh(self, kb_id: str, trigger: str) -> dict[str, Any]:
+        """Check one knowledge base's sources, apply what changed and swap the
+        new version in. Never raises: a failure leaves the old version in use
+        and is returned (and logged by the updater when it got that far)."""
+        kb = self.loaded.get(kb_id)
+        updater = kb.updater if kb is not None else None
+        if updater is None:
+            return {"status": "no_sources", "knowledge_base": kb_id}
+        with self._locks_lock:  # its own lock: a refresh never waits behind a switch
+            lock = self._refresh_locks.setdefault(kb_id, threading.Lock())
+        # One refresh per knowledge base at a time, across check, build and swap,
+        # so an older build is never swapped in over a newer one.
+        if not lock.acquire(timeout=self.REFRESH_WAIT):
+            return {"status": "busy", "reason": "another check of this knowledge base is running",
+                    "knowledge_base": kb_id}
+        try:
+            return self._refresh(kb_id, trigger)
+        finally:
+            lock.release()
+
+    def _refresh(self, kb_id: str, trigger: str) -> dict[str, Any]:
+        kb = self.loaded[kb_id]
+        updater = self._prepare(kb)
+        try:
+            try:
+                result = updater.check(trigger)
+            except TimeoutError as e:  # the updater's lock only
+                return {"status": "busy", "reason": str(e), "knowledge_base": kb_id}
+            entry = result.entry
+            current = self.loaded[kb_id]
+            if not result.applied and _files_hash(current.profile) != current.files_hash and self.build is not None:
+                # The files on disk are newer than the version in use (a standalone
+                # update, or an earlier swap that failed): swap them in now.
+                from dalil.updates import swap_failure
+                try:
+                    swapped = self.replace(self.build(kb_id))
+                    reason = "" if swapped else swap_failure()
+                except Exception as e:
+                    swapped, reason = False, swap_failure(f"{type(e).__name__}: {str(e)[:200]}")
+                if not swapped:
+                    entry = {"at": _now(), "trigger": trigger, "status": "failed", "reason": reason, "documents": []}
+                    state = updater.state()
+                    if state.get("last_failure") != reason:  # the same failure again: logged once
+                        updater._record(entry, {**state, "last_failure": reason})
+                    else:
+                        updater._record_state({**state, "last_check": entry["at"]})
+                    return entry
+                if swapped:
+                    entry = {"at": _now(), "trigger": trigger, "status": "applied",
+                             "reason": "the version on disk is now the one in use", "documents": []}
+                    updater._record(entry, {**updater.state(), "last_change": entry["at"], "last_failure": ""})
+            if entry.get("status") != "failed":
+                state = updater.state()
+                if state.get("last_failure"):
+                    updater._record_state({**state, "last_failure": ""})
+            return entry
+        except Exception as e:
+            print(f"warning: update of {kb_id} failed ({type(e).__name__}: {e})", file=sys.stderr)
+            reason = f"{type(e).__name__}: {str(e)[:300]}"
+            entry = {"at": _now(), "trigger": trigger, "status": "failed", "reason": reason, "documents": []}
+            try:
+                state = {**updater.state(), "last_check": entry["at"]}
+                if state.get("last_failure") == reason:  # the same failure again: logged once
+                    updater._record_state(state)
+                else:
+                    updater._record(entry, {**state, "last_failure": reason})
+            except Exception:
+                pass
+            return entry
+
+    def _prepare(self, kb: KnowledgeBase) -> Any:
+        """The knowledge base's updater, wired to this library: the version in
+        use moves to memory before the store changes, and the new version is
+        built and swapped in before the update is reported."""
+        updater = kb.updater
+        retire = getattr(kb.pipeline.retriever, "retire", None)
+        updater.before_vectors = retire if callable(retire) else None
+        if self.build is not None:
+            updater.on_applied = lambda: self.replace(self.build(kb.id))
+        return updater
+
+    def accept(self, kb_id: str, doc_id: str, sha: str, reviewer: str) -> dict[str, Any]:
+        """Apply one held version on a person's word, then swap it in. Raises
+        ValueError when that version is not held now."""
+        kb = self.loaded.get(kb_id)
+        updater = kb.updater if kb is not None else None
+        if updater is None:
+            raise ValueError("this knowledge base names no sources")
+        with self._locks_lock:
+            lock = self._refresh_locks.setdefault(kb_id, threading.Lock())
+        if not lock.acquire(timeout=self.REFRESH_WAIT):
+            raise ValueError("another check of this knowledge base is running; try again")
+        try:
+            return self._prepare(kb).accept(doc_id, sha, reviewer).entry
+        except TimeoutError as e:
+            raise ValueError(str(e)) from None
+        finally:
+            lock.release()
+
     def list(self) -> list[dict[str, Any]]:
         out = []
         for kb_id, info in sorted(self.choices.items()):
@@ -206,6 +362,25 @@ class Library:
             if did in kb.documents or did in kb.manifest:
                 return kb
         return self.active
+
+
+def _now() -> str:
+    from dalil.updates import now_utc
+    return now_utc()
+
+
+def _files_hash(profile: Any) -> str:
+    """A hash of the manifest and passages files a profile points at."""
+    from dalil import reuse
+    if profile is None:
+        return ""
+    return reuse.documents_hash(profile.manifest, profile.passages)
+
+
+class AcceptIn(BaseModel):
+    doc_id: str = Field(min_length=1, max_length=120)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    reviewer: str = Field(min_length=1, max_length=200)
 
 
 class KnowledgeBaseIn(BaseModel):
@@ -266,6 +441,8 @@ def create_app(
                  "source": data_kind(d), "source_label": datasource.source_label(data_kind(d))}
                 for d in rec["data"]]
         check = rec["check"]
+        versions = drafted_versions(rec, kb.pipeline.store)
+        changed: dict[str, str] = {}
         if check:
             check = json.loads(json.dumps(check))
             for s in check.get("sentences", []):
@@ -273,6 +450,14 @@ def create_app(
                     if c.get("doc_id"):
                         meta = doc_meta(c["doc_id"])
                         c["title"], c["source_url"] = meta.get("title"), meta.get("source_url")
+                        if c["doc_id"] in versions:
+                            # The document as it was when this answer was drafted.
+                            c["version"] = versions[c["doc_id"]]
+                            c["changed_since"] = kb.pipeline.doc_versions.get(c["doc_id"]) != c["version"]
+                            if c["changed_since"]:
+                                old = kb.page(c["doc_id"], int(c.get("page") or 1), c["version"])
+                                c["title"] = c["title"] or (old[0].get("title") if old else None)
+                                changed[c["doc_id"]] = c["title"] or c["doc_id"]
                     else:
                         meta = open_table_meta(c.get("table") or "")
                         c["title"], c["source_url"] = meta.get("title") or c.get("table"), meta.get("source_url")
@@ -285,7 +470,39 @@ def create_app(
             "review": rec["review"], "audit": rec["audit"], "knowledge_base": kb.id,
             "reused_from": rec.get("reused_from"), "reuse_stopped": rec.get("reuse_stopped"),
             "reusable": rec.get("reusable", False),
+            **({"sources_changed": [{"doc_id": d, "title": t} for d, t in sorted(changed.items())]}
+               if changed else {}),
         }
+
+    def changed_on_disk(kb: KnowledgeBase, qid: str) -> list[dict[str, str]]:
+        """Cited documents whose files changed after the answer was drafted, even
+        before the new version is swapped in, so approval is refused at once."""
+        if kb.updater is None:
+            return []
+        try:
+            from dalil.corpus import doc_id as _doc_id, load_manifest
+            disk = {_doc_id(r["file"]): (r["sha256"], r["title"]) for r in load_manifest(kb.profile.manifest)}
+        except Exception:
+            return []
+        rec = kb.pipeline.store.get(qid) or {}
+        versions = drafted_versions(rec, kb.pipeline.store)
+        cited = {c["doc_id"] for s in (rec.get("check") or {}).get("sentences", []) if s.get("kept")
+                 for c in s.get("citations", []) if c.get("doc_id")}
+        return [{"doc_id": d, "title": disk.get(d, ("", d))[1]} for d in sorted(cited)
+                if d in versions and disk.get(d, ("", ""))[0] != versions[d]]
+
+    def drafted_versions(rec: Mapping[str, Any], store: Any = None) -> dict[str, str]:
+        """The document versions an answer was drafted from. A reused answer went
+        out with the text of the approval it copies, so it carries that one's."""
+        for a in rec.get("audit") or []:
+            if a.get("kind") == "document_versions":
+                return dict((a.get("detail") or {}).get("versions") or {})
+        source = rec.get("reused_from")
+        if source and store is not None and source != rec.get("id"):
+            original = store.get(source)
+            if original is not None and not original.get("reused_from"):
+                return drafted_versions(original, None)
+        return {}
 
     @app.post("/api/questions")
     def post_question(body: QuestionIn) -> dict[str, Any]:
@@ -310,6 +527,12 @@ def create_app(
         # Both the UAE formats and this knowledge base's own are removed.
         reviewer, _ = kb.pipeline.screener.redact(redact(body.reviewer)[0])
         note, _ = kb.pipeline.screener.redact(redact(body.note)[0])
+        if body.decision == "approve":
+            stale = detail(qid).get("sources_changed") or changed_on_disk(kb, qid)
+            if stale:
+                names = ", ".join(s["title"] for s in stale)
+                raise HTTPException(409, f"{names} changed after this answer was drafted, so it cannot be approved. "
+                                         "Ask the question again to get an answer from the current text.")
         try:
             kb.pipeline.store.review(qid, body.decision, reviewer, note)
         except KeyError:
@@ -363,12 +586,23 @@ def create_app(
         return {**out, "passages": len(cited)}
 
     @app.get("/api/documents/{did}/pages/{page}")
-    def get_page(did: str, page: int) -> dict[str, Any]:
-        doc = lib.for_document(did).documents.get(did)
-        if doc is None or page not in doc["pages"]:
+    def get_page(did: str, page: int, version: str | None = None) -> dict[str, Any]:
+        """A page now, or, with ?version=<sha256>, as it was in that version of
+        the document, which an answer drafted earlier cites."""
+        found = None
+        if version:
+            for kb in (lib.active, *[k for k in lib.loaded.values() if k is not lib.active]):
+                found = kb.page(did, page, version)
+                if found is not None:
+                    break
+        else:
+            found = lib.for_document(did).page(did, page)
+        if found is None:
             raise HTTPException(404, "no such page")
+        doc, text = found
         return {"doc_id": did, "title": doc.get("title"), "publisher": doc.get("publisher"),
-                "source_url": doc.get("source_url"), "page": page, "text": doc["pages"][page]}
+                "source_url": doc.get("source_url"), "page": page, "text": text,
+                **({"version": version} if version else {})}
 
     @app.get("/api/documents/{did}/file")
     def get_file(did: str) -> FileResponse:
@@ -419,6 +653,45 @@ def create_app(
             raise HTTPException(404, "no such knowledge base") from None
         return {"knowledge_base": kb.summary(), "seconds": round(time.monotonic() - started, 2)}
 
+    @app.get("/api/knowledge-base/updates")
+    def knowledge_base_updates() -> dict[str, Any]:
+        """The active knowledge base's sources, its documents and its recent updates."""
+        kb = lib.active
+        updater = kb.updater
+        if updater is None:
+            return {"knowledge_base": kb.id, "sources": None, "documents": [], "updates": []}
+        state = updater.state()
+        return {"knowledge_base": kb.id, "sources": kb.profile.sources.summary(),
+                "last_check": state.get("last_check"), "last_change": state.get("last_change"),
+                "documents": serving_documents(kb, state), "held": updater.held(), "updates": updater.log(20)}
+
+    def serving_documents(kb: KnowledgeBase, state: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """Each document as the version in use has it, not as the files on disk do."""
+        changed = state.get("documents") or {}
+        return [{"doc_id": d, "title": (kb.documents.get(d) or {}).get("title") or d, "sha256": sha,
+                 "source_url": (kb.documents.get(d) or {}).get("source_url"), "last_changed": changed.get(d)}
+                for d, sha in sorted(kb.pipeline.doc_versions.items())]
+
+    @app.post("/api/knowledge-base/updates/accept")
+    def accept_update(body: AcceptIn) -> dict[str, Any]:
+        """Apply exactly the held version of one document a reviewer has read."""
+        kb = lib.active
+        reviewer, _ = kb.pipeline.screener.redact(redact(body.reviewer)[0])
+        try:
+            entry = lib.accept(kb.id, body.doc_id, body.sha256, reviewer)
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from None
+        return {"update": entry, "knowledge_base": lib.loaded[kb.id].summary()}
+
+    @app.post("/api/knowledge-base/refresh")
+    def refresh_knowledge_base() -> dict[str, Any]:
+        """Check the active knowledge base's sources now, as the watcher does."""
+        kb_id = lib.active.id
+        entry = lib.refresh(kb_id, "refresh button")
+        if entry.get("status") == "no_sources":
+            raise HTTPException(409, "this knowledge base names no sources to check")
+        return {"update": entry, "knowledge_base": lib.loaded[kb_id].summary()}
+
     if web_dir is not None and Path(web_dir).is_dir():
         app.mount("/", StaticFiles(directory=str(web_dir), html=True), name="web")
     return app
@@ -430,7 +703,17 @@ def manifest_map(path: Path | str | None = None) -> dict[str, str]:
 
 
 def build_knowledge_base(profile: Any) -> KnowledgeBase:
-    """Load one profile (dalil.kb.Profile) the way the reviewer screen uses it."""
+    """Load one profile (dalil.kb.Profile) the way the reviewer screen uses it.
+    A knowledge base with sources and nothing built yet is built from them first."""
+    if getattr(profile, "sources", None) is not None and not Path(profile.passages).is_file():
+        from dalil.updates import Updater
+        try:
+            Updater(profile).check("first build")
+        except Exception as e:
+            print(f"warning: knowledge base {profile.id} not built ({type(e).__name__}: {e})", file=sys.stderr)
+    # Hashed before anything is read: if an update lands while this loads, the
+    # hash is the older one, so the next check sees the mismatch and rebuilds.
+    files_hash = _files_hash(profile)
     # The model drafts when it answers; otherwise the extractive drafter does,
     # and the audit trail records which one ran and why.
     drafter = FallbackDrafter(LLMDrafter(audience=profile.audience, manifest=profile.manifest,
@@ -443,7 +726,8 @@ def build_knowledge_base(profile: Any) -> KnowledgeBase:
     except Exception:  # no manifest: pages still show, originals are not served
         files = {}
     kb = KnowledgeBase(profile.id, profile.name, profile.country, pipeline, load_documents(profile.documents),
-                       files, Path(corpus).expanduser().resolve(), profile.labels)
+                       files, Path(corpus).expanduser().resolve(), profile.labels, profile=profile,
+                       files_hash=files_hash)
     try:  # embed the passages now, so the first question after a switch is not the slow one
         pipeline.retriever.search("warm up", 1)
     except Exception:
@@ -473,4 +757,29 @@ def create_default_app() -> FastAPI:
                       build=lambda kb_id: build_knowledge_base(profiles[kb_id]))
     # The others load in the background, so switching on the screen is instant.
     threading.Thread(target=library.preload, name="preload-knowledge-bases", daemon=True).start()
+    from dalil.updates import watch_seconds
+    every = watch_seconds()
+    if every:
+        threading.Thread(target=watch, args=(library, profiles, every), name="watch-sources", daemon=True).start()
     return create_app(None, library=library)
+
+
+def watch(library: Library, profiles: Mapping[str, Any], every: int, rounds: int | None = None,
+          tick: float = 1.0) -> None:
+    """Check each loaded knowledge base that names sources, every `every`
+    seconds or at its profile's own interval. Runs in a background
+    thread; a failure is recorded and the old version stays in use."""
+    last: dict[str, float] = {}
+    n = 0
+    while rounds is None or n < rounds:
+        n += 1
+        for kb_id, profile in profiles.items():
+            if getattr(profile, "sources", None) is None or kb_id not in library.loaded:
+                continue
+            interval = profile.sources.check_every_seconds or every
+            if time.monotonic() - last.get(kb_id, -1e18) < interval:
+                continue
+            last[kb_id] = time.monotonic()
+            library.refresh(kb_id, "background check")
+        if rounds is None or n < rounds:
+            time.sleep(tick)

@@ -113,6 +113,8 @@ def doc_kind(file_name: str) -> str:
         return "pdf"
     if suffix in (".html", ".htm"):
         return "html"
+    if suffix in (".txt", ".md"):
+        return "text"
     raise CorpusError(f"unsupported file type: {file_name}")
 
 
@@ -410,6 +412,16 @@ def extract_html_pages(path: Path) -> list[dict[str, Any]]:
     return [{"page": 1, "text": extract_html_text(path.read_bytes())}]
 
 
+def extract_text_pages(path: Path) -> list[dict[str, Any]]:
+    """A plain-text or Markdown file as one page: UTF-8, whitespace normalised
+    as for the other formats. Passages slice this page text exactly."""
+    try:
+        raw = path.read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise CorpusError(f"{path.name} is not UTF-8 text") from exc
+    return [{"page": 1, "text": normalise_text(raw)}]
+
+
 # --------------------------------------------------------------------------
 # PDF
 
@@ -569,7 +581,8 @@ def extract_document(row: dict[str, str], corpus_dir: Path | str) -> dict[str, A
         raise CorpusError(f"missing corpus file: {path}")
     kind = doc_kind(row["file"])
     try:
-        pages = extract_pdf_pages(path, row["language"]) if kind == "pdf" else extract_html_pages(path)
+        pages = (extract_pdf_pages(path, row["language"]) if kind == "pdf"
+                 else extract_text_pages(path) if kind == "text" else extract_html_pages(path))
     except CorpusError:
         raise
     except Exception as exc:  # pypdf and lxml raise many types on bad input
