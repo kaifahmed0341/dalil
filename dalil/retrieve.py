@@ -24,6 +24,9 @@ import heapq
 import math
 import os
 import re
+import sys
+import threading
+import time
 import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -241,24 +244,45 @@ class HybridRetriever:
     """BM25, optionally fused with dense similarity by reciprocal rank fusion.
 
     With embedder=None this is exactly the lexical retriever. With an embedder,
-    passage vectors are computed once on first search (or passed in as
-    `passage_vectors`, for a precomputed index), each ranking keeps its top
-    `pool`, and a passage scores sum(1 / (rrf_k + rank)) over the rankings it
-    appears in. Hits come back in fused order, but Hit.score stays the BM25
-    score (0 for a passage only the dense side found), so thresholds on it,
-    such as the drafters' weak-retrieval refusal, keep their meaning.
+    each ranking keeps its top `pool`, and a passage scores
+    sum(1 / (rrf_k + rank)) over the rankings it appears in. Hits come back in
+    fused order, but Hit.score stays the BM25 score (0 for a passage only the
+    dense side found), so thresholds on it, such as the drafters'
+    weak-retrieval refusal, keep their meaning.
+
+    The dense ranking comes from a vector store (dalil/vectors.py): "memory",
+    every vector in a list compared in Python, or "chroma", a persistent
+    ChromaDB collection in `store_dir`. Passage vectors are computed once (or
+    passed in as `passage_vectors`); the ChromaDB collection is built from them
+    only when it is missing or stale. When the collection fails while
+    answering, the search moves to memory for good, and says so in
+    search_status(). `last_search` holds which store answered the last search
+    and how long each part took.
     """
 
     def __init__(self, lexical: Retriever, embedder: Embedder | None = None, *,
                  pool: int = 50, rrf_k: int = 60, batch_size: int = 64,
-                 passage_vectors: Sequence[Sequence[float]] | None = None):
+                 passage_vectors: Sequence[Sequence[float]] | None = None,
+                 store: str = "memory", store_dir: Path | str | None = None):
         self.lexical = lexical
         self.embedder = embedder
         self.pool, self.rrf_k, self.batch_size = pool, rrf_k, batch_size
         if passage_vectors is not None and len(passage_vectors) != len(lexical):
             raise ValueError("passage_vectors must hold one vector per passage")
+        if store not in ("memory", "chroma"):
+            raise ValueError(f"store must be memory or chroma, not {store!r}")
+        if store == "chroma" and store_dir is None:
+            raise ValueError("a chroma store needs store_dir")
         self._vectors = [_unit(v) for v in passage_vectors] if passage_vectors is not None else None
+        self.store = store
+        self.store_dir = Path(store_dir) if store_dir is not None else None
+        self._index: Any = None
+        self._index_lock = threading.Lock()
         self.dense_failures = 0
+        self.store_failures = 0
+        self.store_error = ""
+        self.keywords_only = False  # the last search fell back to BM25
+        self._local = threading.local()
 
     def _passage_vectors(self) -> list[Sequence[float]]:
         if self._vectors is None:
@@ -276,27 +300,130 @@ class HybridRetriever:
             self._vectors = [_unit(v) for v in vectors]
         return self._vectors
 
+    @property
+    def last_search(self) -> dict[str, Any]:
+        """Which store answered this thread's last search, and how long each part took.
+        Kept per thread, so a question answered at the same time cannot overwrite it."""
+        return getattr(self._local, "info", {})
+
+    @last_search.setter
+    def last_search(self, info: dict[str, Any]) -> None:
+        self._local.info = info
+
+    def _signature(self, vectors: Sequence[Sequence[float]]) -> str:
+        from dalil import vectors as vstore
+        passages = self.lexical.passages
+        width, digest = vstore.vector_digest(vectors)
+        return vstore.signature([p["passage_id"] for p in passages], [Retriever.index_text(p) for p in passages],
+                                model=str(getattr(self.embedder, "model", type(self.embedder).__name__)),
+                                prefix=str(getattr(self.embedder, "passage_prefix", "")),
+                                width=width, vectors=digest)
+
+    def vector_index(self) -> Any:
+        """The vector store, opened (and built if needed) on first use.
+
+        An error from the embedder while getting the passage vectors propagates
+        as it did before the store existed; any error from ChromaDB itself
+        comes out as a VectorStoreError."""
+        with self._index_lock:
+            if self._index is None:
+                from dalil import vectors as vstore
+                vectors = self._passage_vectors()
+                if self.store == "chroma":
+                    assert self.store_dir is not None
+                    try:
+                        self._index = vstore.ChromaVectors(
+                            self.store_dir, [p["passage_id"] for p in self.lexical.passages],
+                            self._signature(vectors), lambda: vectors)
+                    except vstore.VectorStoreError:
+                        raise
+                    except Exception as e:
+                        raise vstore.VectorStoreError(f"{type(e).__name__}: {e}") from e
+                else:
+                    self._index = vstore.MemoryVectors(vectors, normalised=True)
+            return self._index
+
+    def _fall_back(self, error: Exception) -> Any:
+        """The vector store failed for good: search in memory from now on."""
+        from dalil import vectors as vstore
+        index = vstore.MemoryVectors(self._passage_vectors(), normalised=True)
+        self.store_failures += 1
+        self.store_error = f"{type(error).__name__}: {str(error)[:160]}"
+        print(f"warning: vector store failed, searching in memory ({self.store_error})", file=sys.stderr)
+        with self._index_lock:
+            self._index = index
+        return index
+
     def search(self, query: str, k: int = 8) -> list[Hit]:
         if self.embedder is None:
             return self.lexical.search(query, k)
+        from dalil.vectors import QueryWidthError, VectorStoreError
+        t0 = time.perf_counter()
         bm25 = self.lexical.scores(query)
         lexical = _top(bm25.items(), self.pool)
+        t1 = time.perf_counter()
         embed_query = getattr(self.embedder, "embed_query", None)
         try:
             qvec = _unit(embed_query(query) if embed_query else self.embedder.embed([query])[0])
-            vectors = self._passage_vectors()
+            t2 = time.perf_counter()
+            try:
+                index = self.vector_index()
+                dense = index.top(qvec, self.pool)
+            except VectorStoreError as e:
+                index = self._fall_back(e)
+                dense = index.top(qvec, self.pool)
+            fused: dict[int, float] = defaultdict(float)
+            for ranking in (lexical, dense):
+                for rank, (i, _) in enumerate(ranking, start=1):
+                    fused[i] += 1.0 / (self.rrf_k + rank)
+            ranked = _top(fused.items(), k)
+            cosine = dict(dense)
+            missing = [i for i, _ in ranked if i not in cosine]
+            if missing:
+                try:
+                    cosine.update(index.scores(qvec, missing))
+                except VectorStoreError as e:
+                    index = self._fall_back(e)
+                    cosine.update(index.scores(qvec, missing))
+            t3 = time.perf_counter()
+        except QueryWidthError as e:
+            # The embedder now returns vectors of another width: neither store
+            # can rank them, so this question is answered from keywords.
+            self.keywords_only = True
+            self.last_search = {"store": "keywords", "reason": str(e), "ms": _ms(time.perf_counter() - t0)}
+            return [self.lexical.hit(i, s) for i, s in _top(bm25.items(), k)]
         except OSError:
             # The embedding server went away or timed out: answer with BM25
             # alone rather than fail. A wrong reply still raises.
             self.dense_failures += 1
+            self.keywords_only = True
+            self.last_search = {"store": "keywords", "ms": _ms(time.perf_counter() - t0)}
             return [self.lexical.hit(i, s) for i, s in _top(bm25.items(), k)]
-        cosine = {i: sum(a * b for a, b in zip(qvec, v)) for i, v in enumerate(vectors)}
-        dense = _top(cosine.items(), self.pool)
-        fused: dict[int, float] = defaultdict(float)
-        for ranking in (lexical, dense):
-            for rank, (i, _) in enumerate(ranking, start=1):
-                fused[i] += 1.0 / (self.rrf_k + rank)
-        return [self.lexical.hit(i, bm25.get(i, 0.0), cosine[i]) for i, _ in _top(fused.items(), k)]
+        self.keywords_only = False
+        hits = [self.lexical.hit(i, bm25.get(i, 0.0), cosine[i]) for i, _ in ranked]
+        t4 = time.perf_counter()
+        self.last_search = {"store": index.name, "embed_ms": _ms(t2 - t1), "keyword_ms": _ms(t1 - t0),
+                            "vector_ms": _ms(t3 - t2), "fusion_ms": _ms(t4 - t3), "ms": _ms(t4 - t0)}
+        return hits
+
+    def search_status(self) -> dict[str, Any]:
+        """What the health endpoint and the reviewer screen say about the search."""
+        n = len(self.lexical)
+        if self.embedder is None:
+            return {"store": "keywords", "vectors": 0, "label": "Search: keywords only"}
+        if self.keywords_only:
+            return {"store": "keywords", "vectors": 0,
+                    "label": "Search: keywords only, the embedding server did not answer the last search"}
+        if self._index is None:
+            return {"store": self.store, "vectors": n, "label": "Search: vector store not opened yet"}
+        if self._index.name == "chroma":
+            label = f"Search: keywords and vector database (ChromaDB), {n:,} vectors"
+        else:
+            label = f"Search: keywords and vectors in memory, {n:,} vectors"
+            if self.store_error:
+                label += " (the vector database failed)"
+        return {"store": self._index.name, "vectors": n, "label": label,
+                **({"error": self.store_error} if self.store_error else {})}
 
     def similarity(self, a: str, b: str) -> float | None:
         """Cosine similarity of two texts by the dense model, or None without one.
@@ -317,16 +444,25 @@ class HybridRetriever:
         return [_cosine(vectors[0], v) for v in vectors[1:]]
 
 
-def make_retriever(path: Path | str, embedder: Embedder | None = None) -> Searcher:
+def _ms(seconds: float) -> float:
+    return round(seconds * 1000, 2)
+
+
+def make_retriever(path: Path | str, embedder: Embedder | None = None,
+                   store: str | None = None) -> Searcher:
     """The one place callers get a retriever from.
 
-    Dense stand-in point: today no embedder is configured, so this returns BM25
-    through HybridRetriever. When an embedding model is available, construct
-    an Embedder for it and pass it here (or build it here from configuration);
-    callers keep calling ``.search(query, k)`` unchanged.
+    With DALIL_EMBED_URL set and its server answering, BM25 is fused with
+    dense similarity; otherwise this is BM25 alone. The vectors live where
+    DALIL_VECTOR_STORE says (dalil/vectors.py): a ChromaDB collection for this
+    passages file under build/vectors/, or memory. Callers keep calling
+    ``.search(query, k)`` unchanged.
     """
+    from dalil import vectors as vstore
+    chosen = store or vstore.resolve()  # raises at once for chroma without the package
     if embedder is None and os.environ.get("DALIL_EMBED_URL"):
         from dalil.embed import HTTPEmbedder
         candidate = HTTPEmbedder()
         embedder = candidate if candidate.available() else None
-    return HybridRetriever(Retriever.from_jsonl(path), embedder)
+    return HybridRetriever(Retriever.from_jsonl(path), embedder, store=chosen,
+                           store_dir=vstore.store_dir(path) if chosen == "chroma" else None)

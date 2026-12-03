@@ -398,9 +398,13 @@ def create_app(
         # zetaris stays for older screens: true only when Zetaris itself serves the data.
         zetaris = bool(zetaris_probe()) if zetaris_probe is not None else (
             source["connected"] and source["kind"] == datasource.KIND_ZETARIS)
-        return {"ok": True, "zetaris": zetaris, "data_source": source, "passages": len(pipeline.passages),
-                "knowledge_base": kb.summary(), "review_mode": pipeline.review_mode,
-                "memory": bool(memory), "memories": (memory or {}).get("memories", 0)}
+        out = {"ok": True, "zetaris": zetaris, "data_source": source, "passages": len(pipeline.passages),
+               "knowledge_base": kb.summary(), "review_mode": pipeline.review_mode,
+               "memory": bool(memory), "memories": (memory or {}).get("memories", 0)}
+        search_status = getattr(pipeline.retriever, "search_status", None)
+        if callable(search_status):
+            out["search"] = search_status()
+        return out
 
     @app.get("/api/knowledge-bases")
     def knowledge_bases() -> list[dict[str, Any]]:

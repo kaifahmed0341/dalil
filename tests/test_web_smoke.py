@@ -286,3 +286,21 @@ def test_holds_at_1440_by_900(browser):
         box = page.locator(sel).bounding_box()
         assert box and box["x"] >= 0 and box["x"] + box["width"] <= 1440, sel
     page.close()
+
+
+def test_header_names_the_search(browser):
+    chroma = {**HEALTH_LOCAL, "search": {"store": "chroma", "vectors": 1030,
+                                         "label": "Search: keywords and vector database (ChromaDB), 1,030 vectors"}}
+    page = open_page(browser, "q1", health=chroma)
+    line = page.locator("#health [data-search]")
+    assert line.count() == 1 and line.get_attribute("data-search") == "chroma"
+    assert line.inner_text().replace("\n", " ") == "Search keywords and vector database (ChromaDB), 1,030 vectors"
+    page.close()
+    memory = {**HEALTH_LOCAL, "search": {"store": "memory", "vectors": 1030,
+                                         "label": "Search: keywords and vectors in memory, 1,030 vectors"}}
+    page = open_page(browser, "q1", health=memory)
+    assert "vectors in memory, 1,030 vectors" in page.locator("#health [data-search]").inner_text()
+    page.close()
+    page = open_page(browser, "q1")  # an older server sends no search block
+    assert page.locator("#health [data-search]").count() == 0
+    page.close()
