@@ -52,6 +52,16 @@ class HashEmbedder:
         return out
 
 
+@pytest.fixture(autouse=True)
+def no_dalil_settings(monkeypatch):
+    """These tests set what they need; the shell's DALIL_ settings (a stage kit's
+    reuse, watching, model servers) never leak in."""
+    import os
+
+    for key in [k for k in os.environ if k.startswith("DALIL_")]:
+        monkeypatch.delenv(key, raising=False)
+
+
 def write(folder: Path, files: dict[str, str]) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     for name, text in files.items():
@@ -916,3 +926,22 @@ def test_an_approval_is_not_reused_once_a_source_file_changes_even_before_the_ch
     assert out["status"] != "reused"
     skipped = [a for a in client.get(f"/api/questions/{out['id']}").json()["audit"] if a["kind"] == "reuse_skipped"]
     assert "source document changed" in skipped[0]["detail"]["why"]
+
+
+def test_a_reused_answer_keeps_the_versions_of_the_approval_it_copies(reuse_on, hr_app):
+    client = hr_app
+    approved = ask(client)
+    client.post(f"/api/questions/{approved['id']}/review", json={"decision": "approve", "reviewer": "Ana"})
+    reused_id = client.post("/api/questions", json={"question": approved["question"]}).json()["id"]
+    reused = client.get(f"/api/questions/{reused_id}").json()
+    assert reused["status"] == "reused" and reused["reused_from"] == approved["id"]
+    write(client.folder, {"annual-leave.md": LEAVE.replace("25 working days", "30 working days")})
+    assert client.post("/api/knowledge-base/refresh").json()["update"]["status"] == "applied"
+    rec = client.get(f"/api/questions/{reused_id}").json()
+    assert rec["sources_changed"][0]["doc_id"] == "annual-leave"
+    [c] = cites(rec, "annual-leave")[:1]
+    assert c["changed_since"] is True and c["version"]
+    page = client.get(f"/api/documents/annual-leave/pages/{c['page']}", params={"version": c["version"]}).json()
+    assert "25 working days" in page["text"]
+    after = client.post("/api/questions", json={"question": approved["question"]}).json()
+    assert after["status"] != "reused"

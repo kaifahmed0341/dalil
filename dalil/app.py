@@ -441,7 +441,7 @@ def create_app(
                  "source": data_kind(d), "source_label": datasource.source_label(data_kind(d))}
                 for d in rec["data"]]
         check = rec["check"]
-        versions = drafted_versions(rec)
+        versions = drafted_versions(rec, kb.pipeline.store)
         changed: dict[str, str] = {}
         if check:
             check = json.loads(json.dumps(check))
@@ -485,16 +485,23 @@ def create_app(
         except Exception:
             return []
         rec = kb.pipeline.store.get(qid) or {}
-        versions = drafted_versions(rec)
+        versions = drafted_versions(rec, kb.pipeline.store)
         cited = {c["doc_id"] for s in (rec.get("check") or {}).get("sentences", []) if s.get("kept")
                  for c in s.get("citations", []) if c.get("doc_id")}
         return [{"doc_id": d, "title": disk.get(d, ("", d))[1]} for d in sorted(cited)
                 if d in versions and disk.get(d, ("", ""))[0] != versions[d]]
 
-    def drafted_versions(rec: Mapping[str, Any]) -> dict[str, str]:
+    def drafted_versions(rec: Mapping[str, Any], store: Any = None) -> dict[str, str]:
+        """The document versions an answer was drafted from. A reused answer went
+        out with the text of the approval it copies, so it carries that one's."""
         for a in rec.get("audit") or []:
             if a.get("kind") == "document_versions":
                 return dict((a.get("detail") or {}).get("versions") or {})
+        source = rec.get("reused_from")
+        if source and store is not None and source != rec.get("id"):
+            original = store.get(source)
+            if original is not None and not original.get("reused_from"):
+                return drafted_versions(original, None)
         return {}
 
     @app.post("/api/questions")
