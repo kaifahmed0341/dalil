@@ -31,7 +31,7 @@ and Dalil builds and updates the knowledge base from them (dalil/updates.py):
 
     {"id": "hr-sample", "name": "Company HR policies (sample)", "country": "Example Company",
      "audience": "employees of an example company",
-     "sources": {"folder": "kb/hr-sample/policies", "urls": ["https://..."], "check_every_minutes": 5}}
+     "sources": {"folder": "kb/hr-sample/policies", "urls": ["https://..."], "check_every_seconds": 5}}
 
 "folder" is a folder of .md, .txt, .html and .pdf files; "urls" lists web
 addresses, or names a file of them, one per line. Dalil reads only these and
@@ -156,10 +156,16 @@ def _sources(raw: Any, pid: str) -> Sources | None:
     urls = _urls(raw.get("urls"), pid)
     if folder is None and not urls:
         raise ProfileError(f"{pid}: sources needs a folder, urls or both")
-    minutes = raw.get("check_every_minutes")
-    if minutes is not None and (not isinstance(minutes, (int, float)) or minutes <= 0):
-        raise ProfileError(f"{pid}: sources.check_every_minutes must be a positive number")
-    return Sources(folder, urls, int(minutes * 60) if minutes else None)
+    minutes, seconds = raw.get("check_every_minutes"), raw.get("check_every_seconds")
+    if minutes is not None and seconds is not None:
+        raise ProfileError(f"{pid}: sources takes check_every_minutes or check_every_seconds, not both")
+    for key, value in (("check_every_minutes", minutes), ("check_every_seconds", seconds)):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0):
+            raise ProfileError(f"{pid}: sources.{key} must be a positive number")
+    every = seconds if seconds is not None else (minutes * 60 if minutes is not None else None)
+    if every is not None and every < 1:
+        raise ProfileError(f"{pid}: sources are checked at most once a second")
+    return Sources(folder, urls, int(round(every)) if every is not None else None)
 
 
 def parse(raw: Mapping[str, Any]) -> Profile:

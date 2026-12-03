@@ -6,7 +6,7 @@
  "ask_label": "Ask about a company HR policy (sample documents)",
  "example_question": "For example: How many days of annual leave do I get?",
  "description": "Sample documents written for the Dalil demo: five short HR policies of an invented company (annual leave, notice periods, sick leave, remote work, expenses). Dalil builds and updates this knowledge base from the folder below by itself; nothing is built by hand.",
- "sources": {"folder": "kb/hr-sample/policies", "check_every_minutes": 1},
+ "sources": {"folder": "kb/hr-sample/policies", "check_every_seconds": 5},
  "open_data": null,
  "review_memory": false,
  "screener": {

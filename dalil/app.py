@@ -199,6 +199,7 @@ class Library:
         self.build = build
         self._lock = threading.Lock()
         self._refresh_locks: dict[str, threading.Lock] = {}
+        self._locks_lock = threading.Lock()
 
     def switch(self, kb_id: str) -> KnowledgeBase:
         with self._lock:
@@ -250,7 +251,7 @@ class Library:
         updater = kb.updater if kb is not None else None
         if updater is None:
             return {"status": "no_sources", "knowledge_base": kb_id}
-        with self._lock:
+        with self._locks_lock:  # its own lock: a refresh never waits behind a switch
             lock = self._refresh_locks.setdefault(kb_id, threading.Lock())
         # One refresh per knowledge base at a time, across check, build and swap,
         # so an older build is never swapped in over a newer one.
@@ -277,8 +278,12 @@ class Library:
             if (result.applied or on_disk != kb.files_hash) and self.build is not None:
                 new = self.build(kb_id)
                 if not self.replace(new):
-                    entry = {**entry, "status": "failed", "reason": "the new version could not be swapped in; "
-                             "the old one stays in use and the next check tries again"}
+                    reason = ("the update is on disk but could not be swapped in; the old version stays in use "
+                              "and the next check tries again")
+                    entry = {**entry, "status": "failed", "reason": reason}
+                    state = updater.state()
+                    if state.get("last_failure") != reason:
+                        updater._record(entry, {**state, "last_failure": reason})
             if entry.get("status") != "failed":
                 state = updater.state()
                 if state.get("last_failure"):
@@ -297,6 +302,29 @@ class Library:
             except Exception:
                 pass
             return entry
+
+    def accept(self, kb_id: str, doc_id: str, sha: str, reviewer: str) -> dict[str, Any]:
+        """Apply one held version on a person's word, then swap it in. Raises
+        ValueError when that version is not held now."""
+        kb = self.loaded.get(kb_id)
+        updater = kb.updater if kb is not None else None
+        if updater is None:
+            raise ValueError("this knowledge base names no sources")
+        with self._locks_lock:
+            lock = self._refresh_locks.setdefault(kb_id, threading.Lock())
+        if not lock.acquire(timeout=self.REFRESH_WAIT):
+            raise ValueError("another check of this knowledge base is running; try again")
+        try:
+            retire = getattr(kb.pipeline.retriever, "retire", None)
+            updater.before_vectors = retire if callable(retire) else None
+            entry = updater.accept(doc_id, sha, reviewer).entry
+            if self.build is not None and not self.replace(self.build(kb_id)):
+                entry = {**entry, "status": "failed", "reason": "accepted on disk; the next check swaps it in"}
+            return entry
+        except TimeoutError as e:
+            raise ValueError(str(e)) from None
+        finally:
+            lock.release()
 
     def list(self) -> list[dict[str, Any]]:
         out = []
@@ -331,6 +359,12 @@ def _files_hash(profile: Any) -> str:
     if profile is None:
         return ""
     return reuse.documents_hash(profile.manifest, profile.passages)
+
+
+class AcceptIn(BaseModel):
+    doc_id: str = Field(min_length=1, max_length=120)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    reviewer: str = Field(min_length=1, max_length=200)
 
 
 class KnowledgeBaseIn(BaseModel):
@@ -589,7 +623,18 @@ def create_app(
         state = updater.state()
         return {"knowledge_base": kb.id, "sources": kb.profile.sources.summary(),
                 "last_check": state.get("last_check"), "last_change": state.get("last_change"),
-                "documents": updater.documents(), "updates": updater.log(20)}
+                "documents": updater.documents(), "held": updater.held(), "updates": updater.log(20)}
+
+    @app.post("/api/knowledge-base/updates/accept")
+    def accept_update(body: AcceptIn) -> dict[str, Any]:
+        """Apply exactly the held version of one document a reviewer has read."""
+        kb = lib.active
+        reviewer, _ = kb.pipeline.screener.redact(redact(body.reviewer)[0])
+        try:
+            entry = lib.accept(kb.id, body.doc_id, body.sha256, reviewer)
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from None
+        return {"update": entry, "knowledge_base": lib.loaded[kb.id].summary()}
 
     @app.post("/api/knowledge-base/refresh")
     def refresh_knowledge_base() -> dict[str, Any]:
@@ -673,9 +718,9 @@ def create_default_app() -> FastAPI:
 
 
 def watch(library: Library, profiles: Mapping[str, Any], every: int, rounds: int | None = None,
-          tick: float = 5.0) -> None:
+          tick: float = 1.0) -> None:
     """Check each loaded knowledge base that names sources, every `every`
-    seconds or its profile's own check_every_minutes. Runs in a background
+    seconds or at its profile's own interval. Runs in a background
     thread; a failure is recorded and the old version stays in use."""
     last: dict[str, float] = {}
     n = 0

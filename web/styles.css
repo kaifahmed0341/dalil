@@ -467,3 +467,6 @@ a:hover { color: #063d3e; }
 .updates-docs, .updates-log { margin: 0; padding-left: 20px; }
 .updates-log > li { margin-bottom: 8px; }
 .updates-log li[data-status="held"] > strong, .updates-log li[data-status="failed"] > strong { color: var(--warn, #8a4b00); }
+.updates-held { margin: 0; padding-left: 20px; }
+.updates-held li { margin-bottom: 6px; }
+.btn-small { padding: 2px 8px; font-size: 0.875rem; }

@@ -115,7 +115,9 @@ DATA_RECORD["check"] = {"status": "pass", "answer": "There were 4242 transaction
 
 
 UPDATES = {"knowledge_base": "hr-sample", "sources": {"folder": "kb/hr-sample/policies", "urls": 0,
-                                                     "check_every_seconds": 60},
+                                                     "check_every_seconds": 5},
+           "held": [{"doc_id": "expenses", "title": "Expenses policy", "sha": "c" * 64,
+                     "reason": "the new version has no text", "at": "2026-12-03T09:00:00Z"}],
            "last_check": "2026-12-03T10:05:00Z", "last_change": "2026-12-03T10:01:00Z",
            "documents": [{"doc_id": "annual-leave", "title": "Annual leave policy", "sha256": "b" * 64,
                           "source_url": None, "last_changed": "2026-12-03T10:01:00Z"}],
@@ -345,6 +347,11 @@ def test_header_shows_source_checks_and_the_updates_list(browser):
     assert "only the sources an administrator listed" in text and "kb/hr-sample/policies" in text
     assert "Annual leave policy" in text and "passages 1 removed, 1 added" in text
     assert "held, not applied. the new version has no text" in text.replace("Held", "held")
+    assert "every 5 seconds" in text and "every 0 min" not in text
+    held = dlg.locator("[data-held=expenses]")
+    assert "Apply this version" in held.inner_text()
+    held.locator("button").click()  # no name typed yet
+    assert "Your name" in page.locator("#notice").inner_text()
     page.locator("#updates-close").click()
     assert not dlg.is_visible()
     page.close()

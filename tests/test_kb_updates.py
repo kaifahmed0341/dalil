@@ -96,7 +96,7 @@ def test_text_and_markdown_files_are_extracted_with_exact_positions(tmp_path):
 def test_a_profile_names_its_sources_and_defaults_its_files():
     p = kb.load("hr-sample")
     assert p.sources.folder == ROOT / "kb" / "hr-sample" / "policies"
-    assert p.sources.check_every_seconds == 60 and p.sources.urls == ()
+    assert p.sources.check_every_seconds == 5 and p.sources.urls == ()
     assert p.passages == ROOT / "build" / "kb" / "hr-sample" / "passages.jsonl"
     assert p.build_dir == ROOT / "build" / "kb" / "hr-sample"
     assert "sample documents written for the dalil demo" in p.description.lower()
@@ -519,9 +519,9 @@ def test_a_heading_change_updates_the_vectors(tmp_path):
     calls = {}
     real = v.apply_delta
 
-    def spy(directory, upserts, deletes, sig, count):
+    def spy(directory, upserts, deletes, sig, count, expected=None):
         calls["upserts"] = set(upserts)
-        return real(directory, upserts, deletes, sig, count)
+        return real(directory, upserts, deletes, sig, count, expected=expected)
 
     old = [dict(p) for p in passages]
     for p in passages:
@@ -717,3 +717,143 @@ def test_update_kb_reports_a_missing_app_in_one_line():
     out = subprocess.run([sys.executable, str(ROOT / "scripts" / "update_kb.py"), "--app", f"http://127.0.0.1:{port}"],
                          capture_output=True, text=True, timeout=60)
     assert out.returncode != 0 and "no app answers" in out.stderr and "Traceback" not in out.stderr
+
+
+# --- review round 3 ---------------------------------------------------------------------------------
+
+
+def test_a_file_name_with_no_ascii_letters_gets_a_stable_id(tmp_path):
+    from dalil.updates import folder_doc
+
+    folder = tmp_path / "docs"
+    write(folder, {"سياسة.md": "# سياسة الإجازات\n\nيحصل الموظف على 25 يوم إجازة سنوية مدفوعة الأجر.\n", "notice.md": NOTICE})
+    did, stored = folder_doc("سياسة.md")
+    assert did.startswith("file-") and stored == did + ".md" and folder_doc("سياسة.md") == (did, stored)
+    profile = make_profile(tmp_path, folder)
+    u = Updater(profile)
+    result = u.check("first build")
+    assert {d["doc_id"]: d["change"] for d in result.entry["documents"]} == {did: "added", "notice": "added"}
+    assert u.check("again").entry["status"] == "no_change"
+    assert (u.files / stored).is_file()
+
+
+@needs_chroma
+def test_a_delta_is_applied_only_on_top_of_the_previous_passages(tmp_path):
+    vecs = [[float(i == j) for j in range(6)] for i in range(4)]
+    store = v.ChromaVectors(tmp_path / "s", [f"p{i}" for i in range(4)], "sig-1", lambda: vecs)
+    # The collection is at sig-1, but the update was computed from sig-0's passages.
+    assert v.apply_delta(tmp_path / "s", {"p0": [0.0, 1, 0, 0, 0, 0]}, [], "sig-2", 4, expected="sig-0") is False
+    assert store._client.get_collection(v.COLLECTION, embedding_function=None).metadata["dalil_signature"] == "stale"
+    assert v.ChromaVectors(tmp_path / "s", [f"p{i}" for i in range(4)], "sig-2", lambda: vecs).rebuilt
+    # At the expected signature, the delta goes on and the new signature with it.
+    assert v.apply_delta(tmp_path / "s", {"p0": [0.0, 1, 0, 0, 0, 0]}, [], "sig-3", 4, expected="sig-2") is True
+
+
+def test_long_addresses_sharing_their_start_get_different_ids():
+    from dalil.updates import url_doc_id
+
+    base = "https://www.example.gov/services/employment/policies/human-resources/annual-leave-and-holidays/"
+    assert url_doc_id(base + "part-one") != url_doc_id(base + "part-two")
+    assert url_doc_id(base + "part-one") == url_doc_id(base + "part-one")
+
+
+def test_a_redirect_is_held_with_where_it_goes(local_site):
+    base, pages = local_site
+    import http.server
+
+    pages["/moved"] = (302, "text/html", "")
+    doc = fetch_url(f"{base}/moved", timeout=5)
+    assert doc.data is None and "redirects (302)" in doc.problem
+
+
+def test_an_empty_folder_does_not_remove_its_documents(tmp_path, local_site):
+    base, _ = local_site
+    folder = tmp_path / "share"
+    write(folder, {"annual-leave.md": LEAVE, "notice.md": NOTICE})
+    profile = make_profile(tmp_path, folder, (f"{base}/leave",))
+    u = Updater(profile, fetch=lambda url: fetch_url(url, timeout=2))
+    u.check("first build")
+    for f in folder.iterdir():
+        f.unlink()  # an empty mount point
+    result = u.check("background check")
+    assert not result.applied and any("every document in the folder" in d.get("reason", "")
+                                      for d in result.entry["documents"])
+    assert {"annual-leave", "notice"} <= {p["doc_id"] for p in passages_of(profile)}
+
+
+def test_a_held_version_can_be_accepted_exactly_and_is_not_extracted_again(tmp_path, monkeypatch):
+    import dalil.updates as up
+
+    folder = tmp_path / "docs"
+    write(folder, {"annual-leave.md": LEAVE, "notice.md": NOTICE})
+    u = Updater(make_profile(tmp_path, folder))
+    u.check("first build")
+    short = "# Annual leave\n\nAsk HR.\n"
+    write(folder, {"annual-leave.md": short})
+    u.check("background check")
+    [held] = u.held()
+    assert held["doc_id"] == "annual-leave" and "under half" in held["reason"]
+    calls = []
+    real = up.Updater._extract
+    monkeypatch.setattr(up.Updater, "_extract", lambda self, src: calls.append(src.doc_id) or real(self, src))
+    again = u.check("background check")
+    assert calls == [] and again.entry["documents"][0]["change"] == "held"
+    with pytest.raises(ValueError):
+        u.accept("annual-leave", "0" * 64, "Ana")
+    write(folder, {"annual-leave.md": short + "\n"})  # changed again after it was shown
+    with pytest.raises(ValueError):
+        u.accept("annual-leave", held["sha"], "Ana")
+    write(folder, {"annual-leave.md": short})
+    done = u.accept("annual-leave", held["sha"], "Ana")
+    assert done.applied and "accepted by Ana" in done.entry["documents"][0]["reason"]
+    assert done.entry["trigger"] == "accepted by Ana" and u.held() == []
+    assert any("Ask HR" in p["text"] for p in passages_of(u.profile))
+
+
+def test_the_app_applies_a_held_version_a_reviewer_accepts(hr_app):
+    client = hr_app
+    write(client.folder, {"annual-leave.md": "# Annual leave\n\nAsk HR.\n"})
+    client.post("/api/knowledge-base/refresh")
+    held = client.get("/api/knowledge-base/updates").json()["held"]
+    assert held and held[0]["doc_id"] == "annual-leave"
+    bad = client.post("/api/knowledge-base/updates/accept",
+                      json={"doc_id": "annual-leave", "sha256": "0" * 64, "reviewer": "Ana"})
+    assert bad.status_code == 409
+    ok = client.post("/api/knowledge-base/updates/accept",
+                     json={"doc_id": "annual-leave", "sha256": held[0]["sha"], "reviewer": "Ana"})
+    assert ok.status_code == 200 and ok.json()["update"]["status"] == "applied"
+    assert any("Ask HR" in p["text"] for p in client.lib.active.pipeline.passages.values())
+    assert client.get("/api/knowledge-base/updates").json()["held"] == []
+
+
+def test_update_kb_accepts_a_held_version_from_a_terminal(tmp_path, monkeypatch, capsys):
+    update_kb = load_script("update_kb")
+    folder = tmp_path / "docs"
+    write(folder, {"annual-leave.md": LEAVE, "notice.md": NOTICE})
+    profile = make_profile(tmp_path, folder)
+    Updater(profile).check("first build")
+    write(folder, {"annual-leave.md": "# Annual leave\n\nAsk HR.\n"})
+    Updater(profile).check("background check")
+    monkeypatch.setattr(update_kb.kbmod, "load", lambda kb_id: profile)
+    monkeypatch.setattr(sys, "argv", ["update_kb.py", "hr-test", "--accept", "annual-leave", "--reviewer", "Ana"])
+    update_kb.main()
+    assert "applied" in capsys.readouterr().out and Updater(profile).held() == []
+
+
+def test_small_settings_checks(tmp_path):
+    from dalil.updates import _write_atomic
+
+    assert watch_seconds({"DALIL_KB_WATCH_SECONDS": "inf"}) == 0
+    assert watch_seconds({"DALIL_KB_WATCH_SECONDS": "nan"}) == 0
+    base = {"id": "x", "name": "X", "country": "X", "audience": "x"}
+    assert kb.parse({**base, "sources": {"folder": "kb/x", "check_every_seconds": 5}}).sources.check_every_seconds == 5
+    for bad in ({"check_every_seconds": 5, "check_every_minutes": 1}, {"check_every_seconds": 0.5},
+                {"check_every_minutes": 0.001}):
+        with pytest.raises(kb.ProfileError):
+            kb.parse({**base, "sources": {"folder": "kb/x", **bad}})
+    target = tmp_path / "f.txt"
+    target.write_text("old")
+    target.chmod(0o600)
+    _write_atomic(target, "new")
+    assert target.read_text() == "new" and (target.stat().st_mode & 0o777) == 0o600
+    assert [p.name for p in tmp_path.iterdir()] == ["f.txt"]

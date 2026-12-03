@@ -377,7 +377,7 @@ class ChromaVectors:
 
 
 def apply_delta(directory: Path | str, upserts: Mapping[str, Sequence[float]], deletes: Sequence[str],
-                sig: str, count: int) -> bool:
+                sig: str, count: int, expected: str | None = None) -> bool:
     """Change a knowledge base's collection in place after an update: upsert
     the new and changed passages' vectors by id, delete the removed ids, and
     set the signature to the new passages', so the next open finds it fresh.
@@ -406,6 +406,11 @@ def apply_delta(directory: Path | str, upserts: Mapping[str, Sequence[float]], d
             try:
                 col = client.get_collection(COLLECTION, embedding_function=None)
             except NotFoundError:
+                return False
+            if expected is not None and (col.metadata or {}).get("dalil_signature") != expected:
+                # Not at the previous passages: a delta would mix versions. Left
+                # stale, so the next open rebuilds it from the current passages.
+                col.modify(metadata={**(col.metadata or {}), "dalil_signature": "stale"})
                 return False
             # Marked stale first, so an update cut short is rebuilt on the next open.
             col.modify(metadata={**(col.metadata or {}), "dalil_signature": "updating"})

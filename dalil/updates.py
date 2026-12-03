@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from dalil import chunk, corpus, lang
 
@@ -63,7 +63,7 @@ def watch_seconds(environ: dict[str, str] | None = None) -> int:
     environ = os.environ if environ is None else environ
     try:
         return max(0, int(float(environ.get(ENV_WATCH) or 0)))
-    except ValueError:
+    except (ValueError, OverflowError):  # "soon", "inf", "nan": off
         return 0
 
 
@@ -108,6 +108,17 @@ def _title(name: str, data: bytes, fallback: bool = True) -> str:
     return Path(name).stem.replace("-", " ").replace("_", " ").strip().capitalize() if fallback else ""
 
 
+def folder_doc(name: str) -> tuple[str, str]:
+    """(document id, stored file name) for a file in a sources folder. A name
+    with no ASCII letter or digit, such as an Arabic one, gets a stable id from
+    a short hash of the name, and is stored under that id."""
+    try:
+        return corpus.doc_id(name), name
+    except corpus.CorpusError:
+        did = "file-" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:12]
+        return did, did + Path(name).suffix.lower()
+
+
 def scan_folder(folder: Path) -> list[SourceDoc]:
     """Every readable source file directly in `folder`; hidden files and other types aside."""
     out = []
@@ -116,22 +127,39 @@ def scan_folder(folder: Path) -> list[SourceDoc]:
     for path in sorted(folder.iterdir()):
         if not path.is_file() or path.name.startswith(".") or path.suffix.lower() not in SUFFIXES:
             continue
+        did, stored = folder_doc(path.name)
         try:
             data = path.read_bytes()
         except OSError as e:  # one unreadable file is held; the others are still checked
-            out.append(SourceDoc(corpus.doc_id(path.name), path.name, "folder",
-                                 problem=f"the file cannot be read ({type(e).__name__})"))
+            out.append(SourceDoc(did, stored, "folder", problem=f"the file cannot be read ({type(e).__name__})"))
             continue
-        out.append(SourceDoc(corpus.doc_id(path.name), path.name, "folder", data=data, title=_title(path.name, data)))
+        out.append(SourceDoc(did, stored, "folder", data=data, title=_title(path.name, data)))
     return out
 
 
 def url_doc_id(url: str) -> str:
     parts = urlsplit(url)
-    slug = re.sub(r"[^a-z0-9]+", "-", f"{parts.netloc}{parts.path}".lower()).strip("-")[:70].strip("-")
-    if parts.query:  # two addresses differing only in their query are two documents
+    full = re.sub(r"[^a-z0-9]+", "-", f"{parts.netloc}{parts.path}".lower()).strip("-")
+    slug = full[:70].strip("-")
+    if len(full) > 70:  # two long addresses sharing their start are two documents
+        slug = full[:60].strip("-") + "-" + hashlib.sha256(url.encode("utf-8")).hexdigest()[:8]
+    elif parts.query:  # two addresses differing only in their query are two documents
         slug += "-" + hashlib.sha256(parts.query.encode("utf-8")).hexdigest()[:8]
     return f"web-{slug or 'page'}"
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    """A redirect is not the page that was listed: urllib raises it as HTTPError instead."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_OPENER = build_opener(_NoRedirect)
+
+
+def urlopen(req: Request, timeout: float = FETCH_TIMEOUT) -> Any:
+    return _OPENER.open(req, timeout=timeout)
 
 
 _EXT = {"text/html": ".html", "application/xhtml+xml": ".html", "text/plain": ".txt", "text/markdown": ".md",
@@ -148,6 +176,10 @@ def fetch_url(url: str, timeout: float = FETCH_TIMEOUT) -> SourceDoc:
             ctype = (r.headers.get_content_type() or "text/html").lower()
             data = r.read(MAX_BYTES + 1)
     except HTTPError as e:
+        if 300 <= e.code < 400:
+            where = (e.headers.get("Location") if e.headers else "") or "another address"
+            return SourceDoc(did, f"{did}.html", "url", url,
+                             problem=f"the address redirects ({e.code}) to {where}")
         return SourceDoc(did, f"{did}.html", "url", url, problem=f"the address answered {e.code}")
     except (URLError, OSError, ValueError) as e:
         reason = getattr(e, "reason", e)
@@ -169,9 +201,14 @@ def fetch_url(url: str, timeout: float = FETCH_TIMEOUT) -> SourceDoc:
 def _write_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, (path.stat().st_mode & 0o777) if path.exists() else 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _jsonl(rows: Iterable[dict[str, Any]]) -> str:
@@ -339,6 +376,19 @@ class Updater:
         with _Lock(self.dir / ".update.lock", LOCK_WAIT):
             return self._check(trigger)
 
+    def held(self) -> list[dict[str, Any]]:
+        """Documents whose new version was held, with the fingerprint and reason shown."""
+        return [{"doc_id": d, **h} for d, h in sorted((self.state().get("held") or {}).items())]
+
+    def accept(self, doc_id: str, sha: str, reviewer: str) -> CheckResult:
+        """Apply exactly the held version `sha` of one document, on a person's
+        word. Raises ValueError when that version is not the one held now."""
+        with _Lock(self.dir / ".update.lock", LOCK_WAIT):
+            held = (self.state().get("held") or {}).get(doc_id)
+            if not held or held.get("sha") != sha:
+                raise ValueError("that version is not held now; check the sources again and look at what is held")
+            return self._check(f"accepted by {reviewer}", accept=(doc_id, sha, reviewer))
+
     def _current(self) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, Any]], list[dict[str, Any]]]:
         rows: dict[str, dict[str, str]] = {}
         docs: dict[str, dict[str, Any]] = {}
@@ -366,15 +416,21 @@ class Updater:
         record["language"] = row["language"] = language
         return {"row": row, "record": record}
 
-    def _check(self, trigger: str) -> CheckResult:
+    def _check(self, trigger: str, accept: tuple[str, str, str] | None = None) -> CheckResult:
         self.dir.mkdir(parents=True, exist_ok=True)
         at = now_utc()
         rows, docs, old_passages = self._current()
         state = self.state()
+        held_before: dict[str, dict[str, Any]] = dict(state.get("held") or {})
+        held_now: dict[str, dict[str, Any]] = {}
         changes: list[Change] = []
         accepted: dict[str, dict[str, Any]] = {}
         seen: set[str] = set()
         sources = self.sources()
+        if accept is not None:  # one document, exactly the version that was shown
+            sources = [s for s in sources if s.doc_id == accept[0]]
+            if not sources or sources[0].problem or sources[0].sha != accept[1]:
+                raise ValueError("the document has changed since it was held; check the sources again")
         counts: dict[str, int] = {}
         for src in sources:
             counts[src.doc_id] = counts.get(src.doc_id, 0) + 1
@@ -402,6 +458,14 @@ class Updater:
                 continue
             if old and old["sha256"] == src.sha and src.doc_id in docs:
                 continue
+            accepting = accept is not None and src.doc_id == accept[0]
+            prior = held_before.get(src.doc_id)
+            if not accepting and prior and prior.get("sha") == src.sha:
+                # The same held version again: not extracted again, still held.
+                held_now[src.doc_id] = prior
+                changes.append(Change(src.doc_id, title, "held", (old or {}).get("sha256", ""), src.sha,
+                                      reason=prior.get("reason", "")))
+                continue
             try:
                 new = self._extract(src)
             except corpus.CorpusError as e:
@@ -416,13 +480,21 @@ class Updater:
                 reason = f"the new version has {chars:,} characters, under half the previous {before:,}"
             else:
                 reason = ""
-            if reason:
+            if reason and not accepting:
+                held_now[src.doc_id] = {"sha": src.sha, "reason": reason, "title": title, "at": at}
                 changes.append(Change(src.doc_id, title, "held", (old or {}).get("sha256", ""), src.sha, reason=reason))
                 continue
             accepted[src.doc_id] = {**new, "data": src.data, "old_sha": (old or {}).get("sha256", "")}
         # A source that could not be read is kept, not removed.
         kept_unread = {c.doc_id for c in changes if c.change in ("unreachable", "held")}
-        removed = [d for d in rows if d not in seen and d not in kept_unread]
+        removed = [] if accept is not None else [d for d in rows if d not in seen and d not in kept_unread]
+        folder_rows = {d for d, row in rows.items() if not row.get("source_url")}
+        if (folder_rows and folder_rows <= set(removed)
+                and not any(not accepted[d]["row"]["source_url"] for d in accepted)):
+            # An empty folder, an unmounted share for instance: hold, keep its documents.
+            changes.append(Change("*folder*", "every document in the folder", "held",
+                                  reason="every document in the folder would be removed; the folder may be missing"))
+            removed = [d for d in removed if d not in folder_rows]
         if rows and len(removed) == len(rows) and not accepted:
             changes.append(Change("*", "every document", "held",
                                   reason="every document would be removed; the sources may be missing"))
@@ -445,13 +517,18 @@ class Updater:
                     changes.append(Change(did, rows[did]["title"], "removed", rows[did]["sha256"], "", gone, came))
                 else:
                     changes.append(Change(did, a["row"]["title"], "changed" if a["old_sha"] else "added",
-                                          a["old_sha"], a["row"]["sha256"], gone, came))
+                                          a["old_sha"], a["row"]["sha256"], gone, came,
+                                          reason=f"accepted by {accept[2]} at {at}" if accept and did == accept[0]
+                                          else ""))
             self._apply(accepted, removed, [new_rows[d] for d in order], [new_docs[d] for d in order],
                         passages, old_passages, [rows[d]["file"] for d in removed])
             for c in changes:
                 if c.change in ("added", "changed", "removed"):
                     state.setdefault("documents", {})[c.doc_id] = at
             state["last_change"] = at
+        if accept is not None:  # only that document's hold is settled
+            held_now = {d: h for d, h in held_before.items() if d != accept[0]}
+        state["held"] = held_now
         state["last_check"] = at
         state["last_trigger"] = trigger
         applied = bool(accepted or removed)
@@ -506,6 +583,15 @@ class Updater:
         retriever = (self.retriever_factory or make_retriever)(Path(self.profile.passages))
         if getattr(retriever, "embedder", None) is None or getattr(retriever, "store", "") != "chroma":
             return
+        from dalil.retrieve import HybridRetriever, Retriever as _R
+
+        # The signature the collection must hold for a delta to be right: the
+        # previous passages'. Otherwise it is left stale and the next open rebuilds it.
+        expected = None
+        if old_passages:
+            before = HybridRetriever(_R(old_passages), retriever.embedder, store="chroma",
+                                     store_dir=retriever.store_dir)
+            expected = before._signature(before._passage_vectors())
         vectors = retriever._passage_vectors()  # embeds only texts the cache lacks
         from dalil.retrieve import Retriever
 
@@ -516,4 +602,5 @@ class Updater:
         deletes = [pid for pid in old if pid not in index]
         if self.before_vectors is not None:
             self.before_vectors()
-        vstore.apply_delta(retriever.store_dir, upserts, deletes, retriever._signature(vectors), len(passages))
+        vstore.apply_delta(retriever.store_dir, upserts, deletes, retriever._signature(vectors), len(passages),
+                           expected=expected)

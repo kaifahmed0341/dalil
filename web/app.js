@@ -401,6 +401,7 @@
       + (version ? "?version=" + encodeURIComponent(version) : "")),
     updates: () => http("GET", "/api/knowledge-base/updates"),
     refresh: () => http("POST", "/api/knowledge-base/refresh"),
+    accept: (doc_id, sha256, reviewer) => http("POST", "/api/knowledge-base/updates/accept", { doc_id, sha256, reviewer }),
     fileUrl: (doc) => "/api/documents/" + encodeURIComponent(doc) + "/file",
     knowledgeBases: () => http("GET", "/api/knowledge-bases"),
     switchKnowledgeBase: (id) => http("POST", "/api/knowledge-base", { id }),
@@ -470,7 +471,8 @@
         return copy(p);
       },
       fileUrl: () => null,
-      updates: async () => ({ sources: null, documents: [], updates: [] }),
+      updates: async () => ({ sources: null, documents: [], held: [], updates: [] }),
+      accept: async () => { throw new Error("Sample data has no sources."); },
       refresh: async () => { throw new Error("Sample data has no sources to check."); },
       knowledgeBases: async () => {
         await ready;
@@ -530,11 +532,16 @@
     const where = [src.folder ? "the folder " + src.folder : null, src.urls ? plural(src.urls, "web address") : null].filter(Boolean).join(" and ");
     body.append(
       h("p", { "data-sources": "" }, "Dalil reads only the sources an administrator listed for this knowledge base: " + where + "."
-        + (src.check_every_seconds ? " It checks them every " + Math.round(src.check_every_seconds / 60) + " min while watching is on." : "")),
+        + (src.check_every_seconds ? " It checks them every " + every(src.check_every_seconds) + " while watching is on." : "")),
       h("p", null, "Last check " + clock(u.last_check) + ". Last change " + clock(u.last_change) + "."),
       h("h4", null, "Documents"),
       h("ul", { class: "updates-docs" }, ...u.documents.map((d) =>
         h("li", null, h("span", tx(d.title, {}), d.title), h("span", { class: "muted" }, " changed " + clock(d.last_changed))))),
+      (u.held || []).length ? h("h4", null, "Held, not applied") : null,
+      (u.held || []).length ? h("ul", { class: "updates-held" }, ...u.held.map((d) =>
+        h("li", { "data-held": d.doc_id },
+          h("span", tx(d.title || d.doc_id, {}), d.title || d.doc_id), h("span", null, ": " + d.reason + ". "),
+          h("button", { type: "button", class: "btn btn-small", onclick: () => applyHeld(d) }, "Apply this version")))) : null,
       h("h4", null, "Recent updates"),
       u.updates.length ? h("ol", { class: "updates-log" }, ...u.updates.map((e) =>
         h("li", { "data-status": e.status },
@@ -544,6 +551,20 @@
             (d.title || d.doc_id) + ": " + (CHANGE_WORDS[d.change] || d.change)
             + (["added", "changed", "removed"].includes(d.change) ? " (passages " + (d.passages_removed || 0) + " removed, " + (d.passages_added || 0) + " added)" : "")
             + (d.reason ? ". " + d.reason : ""))))))) : h("p", { class: "muted" }, "No updates recorded yet."));
+  }
+
+  function every(seconds) {
+    if (seconds < 60) return plural(Math.round(seconds), "second");
+    if (seconds % 60) return plural(Math.round(seconds), "second");
+    return plural(seconds / 60, "minute");
+  }
+
+  async function applyHeld(d) {
+    const name = ($("reviewer").value || "").trim();
+    if (!name) { notify("Type your name in \"Your name\" first, so the update records who applied it."); $("reviewer").focus(); return; }
+    try { await api.accept(d.doc_id, d.sha, name); notify(""); } catch (e) { notify(e.message); }
+    await openUpdates();
+    loadHealth();
   }
 
   async function checkNow() {
