@@ -165,6 +165,8 @@ class KnowledgeBase:
     def page(self, did: str, page: int, version: str | None = None) -> tuple[Mapping[str, Any], str] | None:
         """(document, its page text) now, or as it was at `version` when that version was kept."""
         updater = self.updater
+        if version and updater is None:
+            return None  # this knowledge base keeps no versions
         if version and updater is not None:
             doc = updater.version(did, version)
             if doc is None:
@@ -266,7 +268,10 @@ class Library:
         retire = getattr(kb.pipeline.retriever, "retire", None)
         updater.before_vectors = retire if callable(retire) else None
         try:
-            result = updater.check(trigger)
+            try:
+                result = updater.check(trigger)
+            except TimeoutError as e:  # the updater's lock only
+                return {"status": "busy", "reason": str(e), "knowledge_base": kb_id}
             entry = result.entry
             on_disk = _files_hash(kb.profile)
             if (result.applied or on_disk != kb.files_hash) and self.build is not None:
@@ -274,15 +279,21 @@ class Library:
                 if not self.replace(new):
                     entry = {**entry, "status": "failed", "reason": "the new version could not be swapped in; "
                              "the old one stays in use and the next check tries again"}
+            if entry.get("status") != "failed":
+                state = updater.state()
+                if state.get("last_failure"):
+                    updater._record_state({**state, "last_failure": ""})
             return entry
-        except TimeoutError as e:
-            return {"status": "busy", "reason": str(e), "knowledge_base": kb_id}
         except Exception as e:
             print(f"warning: update of {kb_id} failed ({type(e).__name__}: {e})", file=sys.stderr)
-            entry = {"at": _now(), "trigger": trigger, "status": "failed",
-                     "reason": f"{type(e).__name__}: {str(e)[:300]}", "documents": []}
+            reason = f"{type(e).__name__}: {str(e)[:300]}"
+            entry = {"at": _now(), "trigger": trigger, "status": "failed", "reason": reason, "documents": []}
             try:
-                updater._record(entry, {**updater.state(), "last_check": entry["at"]})
+                state = {**updater.state(), "last_check": entry["at"]}
+                if state.get("last_failure") == reason:  # the same failure again: logged once
+                    updater._record_state(state)
+                else:
+                    updater._record(entry, {**state, "last_failure": reason})
             except Exception:
                 pass
             return entry
@@ -608,6 +619,9 @@ def build_knowledge_base(profile: Any) -> KnowledgeBase:
             Updater(profile).check("first build")
         except Exception as e:
             print(f"warning: knowledge base {profile.id} not built ({type(e).__name__}: {e})", file=sys.stderr)
+    # Hashed before anything is read: if an update lands while this loads, the
+    # hash is the older one, so the next check sees the mismatch and rebuilds.
+    files_hash = _files_hash(profile)
     # The model drafts when it answers; otherwise the extractive drafter does,
     # and the audit trail records which one ran and why.
     drafter = FallbackDrafter(LLMDrafter(audience=profile.audience, manifest=profile.manifest,
@@ -621,7 +635,7 @@ def build_knowledge_base(profile: Any) -> KnowledgeBase:
         files = {}
     kb = KnowledgeBase(profile.id, profile.name, profile.country, pipeline, load_documents(profile.documents),
                        files, Path(corpus).expanduser().resolve(), profile.labels, profile=profile,
-                       files_hash=_files_hash(profile))
+                       files_hash=files_hash)
     try:  # embed the passages now, so the first question after a switch is not the slow one
         pipeline.retriever.search("warm up", 1)
     except Exception:

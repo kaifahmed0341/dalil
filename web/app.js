@@ -853,6 +853,21 @@
   }
 
   function renderStateNote(r) {
+    renderStatusNote(r);
+    // A changed source is shown as well as the status note, never instead of it.
+    const changed = r.sources_changed && r.sources_changed.length
+      ? r.sources_changed.map((x) => x.title || x.doc_id).join(", ") : "";
+    if (!changed) return;
+    $("state-note").append(r.status === "awaiting_review"
+      ? h("div", { class: "note note-warn", role: "note", "data-sources-changed": "" },
+          h("strong", null, "A source changed after this answer was drafted: " + changed + "."),
+          h("span", null, " It cannot be approved. Ask the question again to get an answer from the current text."))
+      : h("div", { class: "note", role: "note", "data-sources-changed": "" },
+          h("strong", null, "A source has changed since: " + changed + "."),
+          h("span", null, " Its citations open the text as it was when this answer was written.")));
+  }
+
+  function renderStatusNote(r) {
     const box = clear($("state-note"));
     const failed = firstOf(r.audit || [], "failed");
     if (failed) {
@@ -863,14 +878,6 @@
       box.append(h("div", { class: "note note-ok", role: "note" },
         h("strong", null, reuseLine(r)),
         h("span", null, r.reuse_stopped ? " Reuse was stopped afterwards; the same question now waits for a reviewer." : " Sent without a new review.")));
-    } else if (r.sources_changed && r.sources_changed.length && r.status === "awaiting_review") {
-      box.append(h("div", { class: "note note-warn", role: "note", "data-sources-changed": "" },
-        h("strong", null, "A source changed after this answer was drafted: " + r.sources_changed.map((x) => x.title || x.doc_id).join(", ") + "."),
-        h("span", null, " It cannot be approved. Ask the question again to get an answer from the current text.")));
-    } else if (r.sources_changed && r.sources_changed.length) {
-      box.append(h("div", { class: "note", role: "note", "data-sources-changed": "" },
-        h("strong", null, "A source has changed since: " + r.sources_changed.map((x) => x.title || x.doc_id).join(", ") + "."),
-        h("span", null, " Its citations open the text as it was when this answer was written.")));
     } else if (r.status === "held" && !r.review) {
       box.append(h("div", { class: "note note-warn", role: "note" },
         h("strong", null, "Held."),

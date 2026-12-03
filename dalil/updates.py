@@ -116,7 +116,12 @@ def scan_folder(folder: Path) -> list[SourceDoc]:
     for path in sorted(folder.iterdir()):
         if not path.is_file() or path.name.startswith(".") or path.suffix.lower() not in SUFFIXES:
             continue
-        data = path.read_bytes()
+        try:
+            data = path.read_bytes()
+        except OSError as e:  # one unreadable file is held; the others are still checked
+            out.append(SourceDoc(corpus.doc_id(path.name), path.name, "folder",
+                                 problem=f"the file cannot be read ({type(e).__name__})"))
+            continue
         out.append(SourceDoc(corpus.doc_id(path.name), path.name, "folder", data=data, title=_title(path.name, data)))
     return out
 
@@ -147,6 +152,8 @@ def fetch_url(url: str, timeout: float = FETCH_TIMEOUT) -> SourceDoc:
     except (URLError, OSError, ValueError) as e:
         reason = getattr(e, "reason", e)
         return SourceDoc(did, f"{did}.html", "url", url, problem=f"unreachable ({reason})", unreachable=True)
+    except Exception as e:  # a broken reply (http.client.IncompleteRead, BadStatusLine): held, not raised
+        return SourceDoc(did, f"{did}.html", "url", url, problem=f"the reply could not be read ({type(e).__name__})")
     ext = _EXT.get(ctype, ".html")
     if status != 200:
         return SourceDoc(did, f"{did}{ext}", "url", url, problem=f"the address answered {status}")
@@ -298,6 +305,10 @@ class Updater:
         except (OSError, ValueError):
             return None
 
+    def _record_state(self, state: dict[str, Any]) -> None:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        _write_atomic(self.state_path, json.dumps(state, ensure_ascii=False, indent=1))
+
     def _record(self, entry: dict[str, Any], state: dict[str, Any]) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
         try:
@@ -313,7 +324,13 @@ class Updater:
     def sources(self) -> list[SourceDoc]:
         src = self.profile.sources
         docs = scan_folder(src.folder) if src.folder else []
-        docs += [self.fetch(url) for url in src.urls]
+        for url in src.urls:
+            try:
+                docs.append(self.fetch(url))
+            except Exception as e:  # a fetch function that raises: held, the rest still checked
+                did = url_doc_id(url)
+                docs.append(SourceDoc(did, f"{did}.html", "url", url,
+                                      problem=f"the address could not be read ({type(e).__name__})"))
         return docs
 
     def check(self, trigger: str) -> CheckResult:
@@ -430,7 +447,7 @@ class Updater:
                     changes.append(Change(did, a["row"]["title"], "changed" if a["old_sha"] else "added",
                                           a["old_sha"], a["row"]["sha256"], gone, came))
             self._apply(accepted, removed, [new_rows[d] for d in order], [new_docs[d] for d in order],
-                        passages, old_passages)
+                        passages, old_passages, [rows[d]["file"] for d in removed])
             for c in changes:
                 if c.change in ("added", "changed", "removed"):
                     state.setdefault("documents", {})[c.doc_id] = at
@@ -454,7 +471,8 @@ class Updater:
         return CheckResult(entry, applied, changes)
 
     def _apply(self, accepted: dict[str, dict[str, Any]], removed: list[str], rows: list[dict[str, str]],
-               docs: list[dict[str, Any]], passages: list[dict[str, Any]], old_passages: list[dict[str, Any]]) -> None:
+               docs: list[dict[str, Any]], passages: list[dict[str, Any]], old_passages: list[dict[str, Any]],
+               removed_files: list[str] = ()) -> None:
         self.files.mkdir(parents=True, exist_ok=True)
         for did, a in accepted.items():
             (self.files / a["row"]["file"]).write_bytes(a["data"] or b"")
@@ -471,10 +489,9 @@ class Updater:
         _write_atomic(Path(self.profile.passages), _jsonl(passages))
         _write_atomic(Path(self.profile.documents), _jsonl(docs))
         _write_atomic(Path(self.profile.manifest), _manifest_text(rows))
-        for did in removed:
-            for f in self.files.glob(f"{did}.*"):
-                if corpus.doc_id(f.name) == did:
-                    f.unlink(missing_ok=True)
+        for name in removed_files:  # by the file name the manifest gave it
+            if name and Path(name).name == name:
+                (self.files / name).unlink(missing_ok=True)
         try:
             self._update_vectors(passages, old_passages)
         except Exception as e:  # the next start rebuilds a store that did not follow

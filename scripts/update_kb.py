@@ -7,8 +7,9 @@ With --app, the running app does the check through POST
 /api/knowledge-base/refresh, so it swaps the new version in at once; this
 works for the app's active knowledge base. Without --app the files and the
 vector store under build/ are updated here, and a running app swaps the new
-version in at its next check or refresh; until then it answers from the old
-version, searching it in memory. With an app running, prefer --app. Prints one line per document that changed, was held or
+version in at its next check or refresh. Until then it answers from its old
+passages, and its vector search may already read the updated store, so with
+an app running, use --app. Prints one line per document that changed, was held or
 could not be reached. Exit status 0 even when a source is unreachable.
 """
 
@@ -18,6 +19,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,18 +46,30 @@ def main() -> None:
         if args.ids:
             sys.exit("error: with --app the app checks its active knowledge base; give no ids")
         req = Request(args.app.rstrip("/") + "/api/knowledge-base/refresh", data=b"", method="POST")
-        with urlopen(req, timeout=120) as r:
-            out = json.loads(r.read().decode("utf-8"))
+        try:
+            with urlopen(req, timeout=120) as r:
+                out = json.loads(r.read().decode("utf-8"))
+        except HTTPError as e:
+            sys.exit(f"error: the app answered {e.code}: {e.read().decode('utf-8', 'ignore')[:200]}")
+        except (URLError, OSError, ValueError) as e:
+            sys.exit(f"error: no app answers at {args.app} ({getattr(e, 'reason', e)})")
         show(out["knowledge_base"]["id"], out["update"])
         return
     ids = args.ids or kbmod.available()
+    failed = 0
     for kb_id in ids:
-        profile = kbmod.load(kb_id)
-        if profile.sources is None:
-            if args.ids:
-                print(f"{kb_id}: names no sources")
-            continue
-        show(kb_id, Updater(profile).check("scheduled check").entry)
+        try:  # one knowledge base failing never stops the others
+            profile = kbmod.load(kb_id)
+            if profile.sources is None:
+                if args.ids:
+                    print(f"{kb_id}: names no sources")
+                continue
+            show(kb_id, Updater(profile).check("scheduled check").entry)
+        except Exception as e:
+            failed += 1
+            print(f"{kb_id}: failed ({type(e).__name__}: {e})")
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -240,6 +240,10 @@ def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     return dot / (na * nb) if na and nb else 0.0
 
 
+class RetiredError(OSError):
+    """A replaced version with no vectors loaded: its search uses keywords alone."""
+
+
 class HybridRetriever:
     """BM25, optionally fused with dense similarity by reciprocal rank fusion.
 
@@ -282,6 +286,7 @@ class HybridRetriever:
         self.store_failures = 0
         self.store_error = ""
         self.keywords_only = False  # the last search fell back to BM25
+        self._retired = False  # replaced by a newer version: never open the store again
         self._local = threading.local()
 
     def _passage_vectors(self) -> list[Sequence[float]]:
@@ -326,6 +331,10 @@ class HybridRetriever:
         as it did before the store existed; any error from ChromaDB itself
         comes out as a VectorStoreError."""
         with self._index_lock:
+            if self._index is None and self._retired:
+                # Retired before its vectors were loaded: never open the store
+                # (it now holds a newer version); answer by keywords.
+                raise RetiredError("this version of the knowledge base was replaced")
             if self._index is None:
                 from dalil import vectors as vstore
                 vectors = self._passage_vectors()
@@ -350,7 +359,8 @@ class HybridRetriever:
         passages and vectors it started with."""
         from dalil import vectors as vstore
         with self._index_lock:
-            if self._vectors is not None and self._index is not None and self._index.name != "memory":
+            self._retired = True
+            if self._vectors is not None and (self._index is None or self._index.name != "memory"):
                 self._index = vstore.MemoryVectors(self._vectors, normalised=True)
 
     def _fall_back(self, error: Exception) -> Any:

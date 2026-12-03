@@ -81,7 +81,7 @@ def main() -> None:
     try:
         path = create(args.name, args.folder, args.urls, args.kb_id, args.country, args.audience,
                       args.check_every_minutes)
-    except (FileExistsError, ValueError, kbmod.ProfileError) as e:
+    except (FileExistsError, ValueError, OSError, kbmod.ProfileError) as e:
         sys.exit(f"error: {e}")
     print(f"wrote {path.relative_to(ROOT)}")
     if args.no_build:

@@ -604,3 +604,116 @@ def test_the_log_keeps_the_last_entries(tmp_path, monkeypatch):
         write(folder, {"annual-leave.md": LEAVE + f"\nVersion {n} of this policy.\n"})
         u.check(f"check {n}")
     assert len(u.log_path.read_text().splitlines()) == 3 and u.log()[0]["trigger"] == "check 4"
+
+
+# --- review round 2 ---------------------------------------------------------------------------------
+
+
+def test_one_unreadable_source_is_held_and_the_rest_still_update(tmp_path, monkeypatch):
+    import http.client
+    import os
+    import dalil.updates as up
+
+    folder = tmp_path / "docs"
+    write(folder, {"annual-leave.md": LEAVE, "notice.md": NOTICE})
+
+    def broken(url):
+        raise http.client.IncompleteRead(b"partial")
+
+    profile = make_profile(tmp_path, folder, ("https://broken.example/page",))
+    u = Updater(profile, fetch=broken)
+    u.check("first build")
+    write(folder, {"annual-leave.md": LEAVE.replace("25", "27")})
+    locked = folder / "notice.md"
+    os.chmod(locked, 0)
+    try:
+        if os.access(locked, os.R_OK):
+            pytest.skip("this user can read a file with no permissions")
+        result = u.check("background check")
+    finally:
+        os.chmod(locked, 0o644)
+    changes = {d["doc_id"]: d for d in result.entry["documents"]}
+    assert changes["annual-leave"]["change"] == "changed" and result.applied
+    assert changes["notice"]["change"] == "held" and "cannot be read" in changes["notice"]["reason"]
+    assert any(d["change"] == "held" and "IncompleteRead" in d.get("reason", "") for d in changes.values())
+    assert any(p["doc_id"] == "notice" for p in passages_of(profile))  # kept, not removed
+
+    def raising_urlopen(*a, **k):
+        raise http.client.BadStatusLine("garbage")
+
+    monkeypatch.setattr(up, "urlopen", raising_urlopen)
+    assert "BadStatusLine" in fetch_url("https://x.example/").problem
+
+
+@needs_chroma
+def test_a_retired_retriever_never_opens_the_store(tmp_path):
+    folder = tmp_path / "store"
+    hyb = r.HybridRetriever(r.Retriever(__import__("test_retrieve").PASSAGES), HashEmbedder(), store="chroma",
+                            store_dir=folder)
+    hyb.retire()  # replaced before it ever searched
+    hits = hyb.search("gratuity", 2)
+    assert hits and hyb.last_search["store"] == "keywords" and not folder.exists()
+
+
+def test_the_files_hash_is_taken_before_the_files_are_read(hr_app, monkeypatch):
+    import dalil.app as app_mod
+
+    profile = hr_app.lib.active.profile
+    before = app_mod._files_hash(profile)
+    real = app_mod.load_documents
+
+    def update_during_load(path):
+        out = real(path)
+        with open(profile.passages, "a", encoding="utf-8") as fh:  # a standalone update lands now
+            fh.write("\n")
+        return out
+
+    monkeypatch.setattr(app_mod, "load_documents", update_during_load)
+    kb_obj = app_mod.build_knowledge_base(profile)
+    assert kb_obj.files_hash == before != app_mod._files_hash(profile)  # the next check rebuilds
+
+
+def test_a_repeated_failure_is_logged_once(hr_app, monkeypatch):
+    lib = hr_app.lib
+    write(hr_app.folder, {"annual-leave.md": LEAVE.replace("25", "26")})
+
+    def broken(_id):
+        raise RuntimeError("model server gone")
+
+    monkeypatch.setattr(lib, "build", broken)
+    for _ in range(3):
+        assert lib.refresh(lib.active.id, "background check")["status"] == "failed"
+    failures = [e for e in Updater(lib.active.profile).log(50) if e["status"] == "failed"]
+    assert len(failures) == 1
+
+
+def test_a_version_on_a_knowledge_base_without_versions_is_not_found(tmp_path, passages):
+    from dalil.app import KnowledgeBase
+    from dalil.pipeline import Pipeline
+    from dalil.store import Store
+    from conftest import FakeRetriever
+
+    pipeline = Pipeline(Store(tmp_path / "d.db"), FakeRetriever([]), passages, zetaris_factory=None, rules=())
+    kb_obj = KnowledgeBase("uk", "UK", "UK", pipeline, {"doc-a": {"pages": {1: "text"}}}, {}, None)
+    assert kb_obj.page("doc-a", 1) is not None and kb_obj.page("doc-a", 1, "a" * 64) is None
+
+
+def test_a_removed_document_loses_its_stored_file_whatever_its_name(tmp_path):
+    folder = tmp_path / "docs"
+    write(folder, {"Leave Policy.md": LEAVE, "notice.md": NOTICE})
+    profile = make_profile(tmp_path, folder)
+    u = Updater(profile)
+    u.check("first build")
+    assert (u.files / "Leave Policy.md").is_file()
+    (folder / "Leave Policy.md").unlink()
+    u.check("background check")
+    assert not (u.files / "Leave Policy.md").exists()
+
+
+def test_update_kb_reports_a_missing_app_in_one_line():
+    import subprocess
+
+    port = free_port()
+    out = subprocess.run([sys.executable, str(ROOT / "scripts" / "update_kb.py"), "--app", f"http://127.0.0.1:{port}"],
+                         capture_output=True, text=True, timeout=60)
+    assert out.returncode != 0 and "no app answers" in out.stderr and "Traceback" not in out.stderr

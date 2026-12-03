@@ -373,3 +373,23 @@ def test_an_answer_whose_source_changed_cannot_be_approved_and_shows_the_old_tex
     page.locator("#source-view [data-changed-since]").wait_for()
     assert "as it was then" in page.locator("#source-view [data-changed-since]").inner_text()
     page.close()
+
+
+def test_a_held_answer_whose_source_changed_keeps_its_held_note(browser):
+    held = copy.deepcopy(STALE_RECORD)
+    held["status"] = "held"
+    page = browser.new_page(viewport={"width": 1920, "height": 1080})
+
+    def route(rt):
+        if rt.request.url.split("#")[0].endswith("/api/questions/q1"):
+            rt.fulfill(status=200, content_type="application/json", body=json.dumps(held))
+        else:
+            handle(rt, HEALTH)
+
+    page.route("**/*", route)
+    page.goto(f"{BASE}/#q1")
+    page.wait_for_selector("#answer-body:not([hidden])")
+    page.wait_for_timeout(300)
+    notes = page.locator("#state-note").inner_text()
+    assert "Held." in notes and "A source has changed since" in notes
+    page.close()
