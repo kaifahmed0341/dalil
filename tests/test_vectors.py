@@ -251,3 +251,71 @@ def test_health_names_the_search_and_the_audit_records_the_store(tmp_path, passa
     retrieved = [a for a in client.get(f"/api/questions/{qid}").json()["audit"] if a["kind"] == "retrieved"]
     assert retrieved[0]["detail"]["store"] == "memory"
     assert isinstance(retrieved[0]["detail"]["search_ms"], float)
+
+
+# --- review fixes: store errors that look like OSError, unreadable collections ---------
+
+
+@needs_chroma
+def test_a_disk_error_opening_the_store_falls_back_to_memory_not_keywords(tmp_path, monkeypatch):
+    def denied(*args, **kwargs):
+        raise PermissionError("read-only build folder")
+
+    monkeypatch.setattr(v, "_client", denied)
+    emb = LetterEmbedder()
+    chroma = r.HybridRetriever(r.Retriever(PASSAGES), emb, store="chroma", store_dir=tmp_path / "s")
+    expected = r.HybridRetriever(r.Retriever(PASSAGES), emb, store="memory").search("gratuity", 4)
+    assert chroma.search("gratuity", 4) == expected
+    assert chroma.last_search["store"] == "memory" and chroma.dense_failures == 0
+    assert "PermissionError" in chroma.search_status()["error"]
+
+
+@needs_chroma
+def test_store_failure_with_the_embedder_down_answers_with_keywords(tmp_path):
+    class Flaky(LetterEmbedder):
+        down = False
+
+        def embed(self, texts):
+            if self.down and len(texts) > 1:
+                raise ConnectionRefusedError("embedding server down")
+            return super().embed(texts)
+
+    emb = Flaky()
+    r.HybridRetriever(r.Retriever(PASSAGES), emb, store="chroma", store_dir=tmp_path / "s").search("visa", 2)
+    # A fresh process opens the built store without loading the passage vectors.
+    chroma = r.HybridRetriever(r.Retriever(PASSAGES), emb, store="chroma", store_dir=tmp_path / "s")
+    chroma.vector_index()
+    emb.down = True
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("collection gone")
+
+    chroma.vector_index().top = broken
+    hits = chroma.search("gratuity", 2)
+    assert [h.passage_id for h in hits] == [h.passage_id for h in r.Retriever(PASSAGES).search("gratuity", 2)]
+    assert chroma.last_search["store"] == "keywords" and chroma.store_failures == 0
+
+
+@needs_chroma
+def test_an_unreadable_collection_is_rebuilt(tmp_path, monkeypatch):
+    vecs = rand_vectors(20, 8, 10)
+    ids = [f"p{i}" for i in range(20)]
+    v.ChromaVectors(tmp_path / "s", ids, "sig", lambda: vecs)
+    client = v._client(tmp_path / "s")
+    real = client.get_collection
+    calls = []
+
+    def unreadable(*args, **kwargs):
+        if not calls:
+            calls.append(1)
+            raise ValueError("configuration cannot be parsed")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(client, "get_collection", unreadable)
+    store = v.ChromaVectors(tmp_path / "s", ids, "sig", lambda: vecs)
+    assert store.rebuilt and store._col.count() == 20
+
+
+def test_memory_store_keeps_unit_vectors_as_given():
+    vecs = [r._unit(x) for x in rand_vectors(5, 4, 11)]
+    assert v.MemoryVectors(vecs, normalised=True)._vectors == vecs

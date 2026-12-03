@@ -27,7 +27,7 @@ ChromaDB's ranking must equal the exact one. The index is asked for more
 candidates than wanted (``MARGIN`` more), searched with a wide ``ef_search``,
 and the candidates are put in order by their exact dot product with the
 question, ties going to the earlier passage as in memory.
-tests/test_vectors.py holds the gate: the top 50 for every evaluation question
+tests/test_vector_gate.py holds the gate: the top 50 for every evaluation question
 must be the same passages in the same order as the in-memory search.
 """
 
@@ -52,7 +52,7 @@ ENV_DIR = "DALIL_VECTOR_DIR"
 MODES = ("auto", "chroma", "memory")
 COLLECTION = "dalil-passages"
 # HNSW settings. ef_search is raised well past the number of candidates asked
-# for so the index returns the true nearest ones; tests/test_vectors.py checks it.
+# for so the index returns the true nearest ones; tests/test_vector_gate.py checks it.
 EF_SEARCH = 400
 EF_CONSTRUCTION = 400
 MAX_NEIGHBORS = 32
@@ -134,8 +134,10 @@ class MemoryVectors:
 
     name = "memory"
 
-    def __init__(self, vectors: Sequence[Sequence[float]]):
-        self._vectors = [unit(v) for v in vectors]
+    def __init__(self, vectors: Sequence[Sequence[float]], normalised: bool = False):
+        # Vectors already of unit length are kept as they are: normalising
+        # twice can move a score by its last bit and reorder a tie.
+        self._vectors = list(vectors) if normalised else [unit(v) for v in vectors]
 
     def __len__(self) -> int:
         return len(self._vectors)
@@ -212,10 +214,17 @@ class ChromaVectors:
                 and col.count() == len(self.ids))
 
     def _open(self, vectors: Callable[[], Sequence[Sequence[float]]]) -> Any:
+        from chromadb.errors import NotFoundError
+
+        broken = False
         try:
             col = self._client.get_collection(COLLECTION, embedding_function=None)
-        except Exception:  # not there yet: ChromaDB raises its own NotFoundError
+        except NotFoundError:
             col = None
+        except Exception as e:  # there, but unreadable: rebuild it
+            print(f"vector store: {self.directory.name} cannot be opened ({type(e).__name__}); rebuilding",
+                  file=sys.stderr)
+            col, broken = None, True
         if col is not None and self._fresh(col):
             with warnings.catch_warnings():  # ChromaDB warns about a collection with no embedding function
                 warnings.simplefilter("ignore", DeprecationWarning)
@@ -223,7 +232,7 @@ class ChromaVectors:
             if (hnsw.get("ef_search") or 0) < self.ef_search:
                 col.modify(configuration={"hnsw": {"ef_search": self.ef_search}})
             return col
-        return self._build(vectors, stale=col is not None)
+        return self._build(vectors, stale=col is not None or broken)
 
     def _build(self, vectors: Callable[[], Sequence[Sequence[float]]], stale: bool) -> Any:
         import numpy as np

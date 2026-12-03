@@ -313,20 +313,36 @@ class HybridRetriever:
                 from dalil import vectors as vstore
                 if self.store == "chroma":
                     assert self.store_dir is not None
-                    self._index = vstore.ChromaVectors(
-                        self.store_dir, [p["passage_id"] for p in self.lexical.passages], self._signature(),
-                        self._passage_vectors)
+
+                    def vectors() -> list[Sequence[float]]:
+                        try:
+                            return self._passage_vectors()
+                        except OSError as e:  # the embedder, not the store
+                            e.dalil_embedder = True  # type: ignore[attr-defined]
+                            raise
+
+                    try:
+                        self._index = vstore.ChromaVectors(
+                            self.store_dir, [p["passage_id"] for p in self.lexical.passages], self._signature(),
+                            vectors)
+                    except OSError as e:
+                        if getattr(e, "dalil_embedder", False):
+                            raise
+                        # A disk or permission error in ChromaDB is a store error.
+                        raise vstore.VectorStoreError(f"{type(e).__name__}: {e}") from e
                 else:
-                    self._index = vstore.MemoryVectors(self._passage_vectors())
+                    self._index = vstore.MemoryVectors(self._passage_vectors(), normalised=True)
             return self._index
 
     def _fall_back(self, error: Exception) -> Any:
         """The vector store failed while answering: search in memory from now on."""
         from dalil import vectors as vstore
+        # Built first: if the vectors cannot be had (embedder down), the caller
+        # answers with keywords and the store is tried again next time.
+        index = vstore.MemoryVectors(self._passage_vectors(), normalised=True)
         self.store_failures += 1
         self.store_error = f"{type(error).__name__}: {str(error)[:160]}"
         print(f"warning: vector store failed, searching in memory ({self.store_error})", file=sys.stderr)
-        index = vstore.MemoryVectors(self._passage_vectors())
         with self._index_lock:
             self._index = index
         return index
@@ -360,28 +376,28 @@ class HybridRetriever:
                     raise
                 index = self._fall_back(e)
             index, dense = self._dense(qvec, index)
+            t3 = time.perf_counter()
+            fused: dict[int, float] = defaultdict(float)
+            for ranking in (lexical, dense):
+                for rank, (i, _) in enumerate(ranking, start=1):
+                    fused[i] += 1.0 / (self.rrf_k + rank)
+            ranked = _top(fused.items(), k)
+            cosine = dict(dense)
+            missing = [i for i, _ in ranked if i not in cosine]
+            if missing:
+                try:
+                    cosine.update(index.scores(qvec, missing))
+                except Exception as e:
+                    if index.name == "memory":
+                        raise
+                    index = self._fall_back(e)
+                    cosine.update(index.scores(qvec, missing))
         except OSError:
             # The embedding server went away or timed out: answer with BM25
             # alone rather than fail. A wrong reply still raises.
             self.dense_failures += 1
             self.last_search = {"store": "keywords", "ms": _ms(time.perf_counter() - t0)}
             return [self.lexical.hit(i, s) for i, s in _top(bm25.items(), k)]
-        t3 = time.perf_counter()
-        fused: dict[int, float] = defaultdict(float)
-        for ranking in (lexical, dense):
-            for rank, (i, _) in enumerate(ranking, start=1):
-                fused[i] += 1.0 / (self.rrf_k + rank)
-        ranked = _top(fused.items(), k)
-        cosine = dict(dense)
-        missing = [i for i, _ in ranked if i not in cosine]
-        if missing:
-            try:
-                cosine.update(index.scores(qvec, missing))
-            except Exception as e:
-                if index.name == "memory":
-                    raise
-                index = self._fall_back(e)
-                cosine.update(index.scores(qvec, missing))
         hits = [self.lexical.hit(i, bm25.get(i, 0.0), cosine[i]) for i, _ in ranked]
         t4 = time.perf_counter()
         self.last_search = {"store": index.name, "embed_ms": _ms(t2 - t1), "keyword_ms": _ms(t1 - t0),

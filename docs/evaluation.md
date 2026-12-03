@@ -22,7 +22,7 @@ The in-memory loop grows with the number of vectors, about half a second at 10,0
 
 Random vectors are the hardest case for an approximate index, since no vector is much closer than another, so a larger knowledge base must be checked again with the gate before it relies on the index, with the graph and search settings raised until it passes. On real passages the index's own top 50 matched the exact top 50 for every question. **Gate:** for all 76 evaluation questions (43 citation, 7 open-data, the ITU scenarios' 20 in English and Arabic, 6 UK), ChromaDB's top 50 equals the exact top 50, same passages, same order; Dalil also re-orders ChromaDB's candidates by the exact dot product, so the result does not depend on the index's own ordering. `tests/test_vector_gate.py`.
 
-With `DALIL_VECTOR_STORE=chroma` at `ed2354e`, one run each, Nemotron 3 Nano 4B drafting: the seven ITU scenarios in English passed 10 of 10 steps, and every search's audit entry names ChromaDB. The Arabic scenarios, the open-data questions and the UK scenarios were not rerun here; the gate shows their searches return the same passages.
+With `DALIL_VECTOR_STORE=chroma` at `ed2354e`, one run each, Nemotron 3 Nano 4B drafting: the seven ITU scenarios in English passed 10 of 10 steps, and every search's audit entry names ChromaDB. The 43 citation questions: 43 answered, all 43 clean, 122 of 122 kept claims right; c39 kept its claims this run (it keeps none in about four runs of ten, above). The Arabic scenarios, the open-data questions and the UK scenarios were not rerun here; the gate shows their searches return the same passages.
 
 ## The ITU final version, 30 November 2026
 
