@@ -75,7 +75,9 @@ def query_vectors(embedder: HTTPEmbedder, questions: list[str]) -> dict[str, lis
         for q in missing:
             cache[key(q)] = embedder.embed_query(q)
         QUERY_CACHE.parent.mkdir(parents=True, exist_ok=True)
-        QUERY_CACHE.write_text(json.dumps(cache), encoding="utf-8")
+        tmp = QUERY_CACHE.with_name(f".{QUERY_CACHE.name}.{os.getpid()}")
+        tmp.write_text(json.dumps(cache), encoding="utf-8")
+        tmp.replace(QUERY_CACHE)  # atomic, so a run reading it at the same time never sees half a file
     return {q: cache[key(q)] for q in questions}
 
 
