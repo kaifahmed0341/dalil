@@ -450,3 +450,9 @@ a:hover { color: #063d3e; }
 /* A sentence Dalil's open-data rule wrote, not the model. */
 .restated-tag { display: inline-block; margin-inline-start: 4px; padding: 0 6px; border: 1px solid var(--muted);
   border-radius: 4px; font-size: 0.75rem; color: var(--muted); vertical-align: middle; }
+
+/* The Dalil mark beside the name */
+.brand { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: center; }
+.brand-mark { grid-row: 1 / span 2; display: block; width: 40px; height: 40px; }
+.brand-name, .brand-sub { grid-column: 2; }
+.brand-ar { font-family: var(--font-ar); color: var(--accent); font-weight: 600; font-size: 0.875em; margin-inline-start: 4px; }
