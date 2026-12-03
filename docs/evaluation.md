@@ -9,7 +9,7 @@ Passage vectors moved from a Python list into a ChromaDB collection per knowledg
 | Memory (before) | 26.8 | 0.3 | 45.2 | 0.1 | 72.5 |
 | ChromaDB | 17.5 | 0.3 | 9.7 | 0.1 | 27.6 |
 
-A second run while the model runs below shared the embedding server gave 48.6 and 7.5 ms for the vector search alone, and slower, noisier question embedding (90th percentile 137 ms): that column is the server's load, not the store's.
+A second run while the model runs below shared the embedding server gave 48.6 and 7.5 ms for the vector search alone, and slower, noisier question embedding (90th percentile 137 ms): that column is the server's load, not the store's. After the review, the vector column also counts the fetch of scores for keyword-only hits, which fusion counted before; rerun at the branch head with the embedding server busy: memory 53.3 ms for vectors and 82.8 for the whole search, ChromaDB 9.1 and 50.5, fusion under 0.1 for both.
 
 SYNTHETIC, random unit vectors 2,048 wide, not passages, vector search alone, top 50, 3 searches per size. The in-memory loop ran over blocks of 10,000 and its times were added. The synthetic collections use ChromaDB's default graph settings; with Dalil's own, the 100,000 build used 20 minutes of CPU time across all cores without finishing and slowed the shared model servers, so it was stopped.
 

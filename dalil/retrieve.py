@@ -357,7 +357,7 @@ class HybridRetriever:
     def search(self, query: str, k: int = 8) -> list[Hit]:
         if self.embedder is None:
             return self.lexical.search(query, k)
-        from dalil.vectors import VectorStoreError
+        from dalil.vectors import QueryWidthError, VectorStoreError
         t0 = time.perf_counter()
         bm25 = self.lexical.scores(query)
         lexical = _top(bm25.items(), self.pool)
@@ -372,7 +372,6 @@ class HybridRetriever:
             except VectorStoreError as e:
                 index = self._fall_back(e)
                 dense = index.top(qvec, self.pool)
-            t3 = time.perf_counter()
             fused: dict[int, float] = defaultdict(float)
             for ranking in (lexical, dense):
                 for rank, (i, _) in enumerate(ranking, start=1):
@@ -386,6 +385,13 @@ class HybridRetriever:
                 except VectorStoreError as e:
                     index = self._fall_back(e)
                     cosine.update(index.scores(qvec, missing))
+            t3 = time.perf_counter()
+        except QueryWidthError as e:
+            # The embedder now returns vectors of another width: neither store
+            # can rank them, so this question is answered from keywords.
+            self.keywords_only = True
+            self.last_search = {"store": "keywords", "reason": str(e), "ms": _ms(time.perf_counter() - t0)}
+            return [self.lexical.hit(i, s) for i, s in _top(bm25.items(), k)]
         except OSError:
             # The embedding server went away or timed out: answer with BM25
             # alone rather than fail. A wrong reply still raises.

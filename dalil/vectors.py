@@ -65,6 +65,15 @@ class VectorStoreError(RuntimeError):
     """The vector store is misconfigured or cannot be used."""
 
 
+class QueryWidthError(ValueError):
+    """The question's vector is not as wide as the passage vectors: the
+    embedder changed, not the store. The search answers from keywords alone."""
+
+
+# How long a process waits for another one building the same collection.
+LOCK_WAIT = 5.0
+
+
 def mode(environ: Mapping[str, str] | None = None) -> str:
     environ = os.environ if environ is None else environ
     value = (environ.get(ENV) or "auto").strip().lower()
@@ -74,7 +83,8 @@ def mode(environ: Mapping[str, str] | None = None) -> str:
 
 
 def chroma_installed() -> bool:
-    return importlib.util.find_spec("chromadb") is not None
+    """ChromaDB is installed, and this host has the file lock the store's builds take."""
+    return importlib.util.find_spec("chromadb") is not None and importlib.util.find_spec("fcntl") is not None
 
 
 def resolve(environ: Mapping[str, str] | None = None) -> str:
@@ -152,6 +162,11 @@ class MemoryVectors:
         # Vectors already of unit length are kept as they are: normalising
         # twice can move a score by its last bit and reorder a tie.
         self._vectors = list(vectors) if normalised else [unit(v) for v in vectors]
+        self.width = len(self._vectors[0]) if self._vectors else 0
+
+    def _check_width(self, query: Sequence[float]) -> None:
+        if self.width and len(query) != self.width:
+            raise QueryWidthError(f"the question's vector is {len(query)} wide; the passages' are {self.width}")
 
     def __len__(self) -> int:
         return len(self._vectors)
@@ -160,6 +175,7 @@ class MemoryVectors:
         return sum(a * b for a, b in zip(query, self._vectors[i]))
 
     def top(self, query: Sequence[float], n: int) -> list[tuple[int, float]]:
+        self._check_width(query)
         return _top(((i, self._dot(query, i)) for i in range(len(self._vectors))), n)
 
     def scores(self, query: Sequence[float], indices: Iterable[int]) -> dict[int, float]:
@@ -229,20 +245,32 @@ class ChromaVectors:
         return (meta.get("dalil_signature") == self.signature and meta.get("dalil_count") == len(self.ids)
                 and col.count() == len(self.ids))
 
-    def _open(self, vectors: Callable[[], Sequence[Sequence[float]]]) -> Any:
+    def _open(self, vectors: Callable[[], Sequence[Sequence[float]]] | None) -> Any:
+        """Open the collection under the folder's lock. With `vectors`, a
+        missing or stale collection is (re)built; without, it is a
+        VectorStoreError. Waits at most LOCK_WAIT seconds for the lock."""
         # One process at a time checks and builds a folder's collection, so a
         # script never deletes a collection while a server is building it.
         import fcntl
+        import time
 
         self.directory.mkdir(parents=True, exist_ok=True)
         with open(self.directory / ".dalil-build.lock", "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            deadline = time.monotonic() + LOCK_WAIT
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise VectorStoreError(f"another process is building {self.directory.name}") from None
+                    time.sleep(0.05)
             try:
                 return self._open_locked(vectors)
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
-    def _open_locked(self, vectors: Callable[[], Sequence[Sequence[float]]]) -> Any:
+    def _open_locked(self, vectors: Callable[[], Sequence[Sequence[float]]] | None) -> Any:
         from chromadb.errors import NotFoundError
 
         broken = False
@@ -262,6 +290,8 @@ class ChromaVectors:
                 col.modify(configuration={"hnsw": {"ef_search": self.ef_search}})
             self.width = int((col.metadata or {}).get("dalil_width") or 0)
             return col
+        if vectors is None:
+            raise VectorStoreError(f"{self.directory.name} now holds another build; not rebuilding it here")
         return self._build(vectors, stale=col is not None or broken)
 
     def _build(self, vectors: Callable[[], Sequence[Sequence[float]]], stale: bool) -> Any:
@@ -292,27 +322,29 @@ class ChromaVectors:
     def _dots(self, query: Sequence[float], ids: Sequence[str], embeddings: Any) -> list[tuple[int, float]]:
         import numpy as np
 
+        unknown = [pid for pid in ids if pid not in self._index]
+        if unknown:
+            raise VectorStoreError(f"the collection returned {len(unknown)} passage id(s) this knowledge base lacks")
         q = np.asarray(query, dtype=np.float64)
         sims = np.asarray(embeddings, dtype=np.float64) @ q if len(ids) else []
         return [(self._index[pid], float(s)) for pid, s in zip(ids, sims)]
 
     def _check_width(self, query: Sequence[float]) -> None:
         if self.width and len(query) != self.width:
-            raise ValueError(f"the question's vector is {len(query)} wide; the collection holds {self.width}")
+            raise QueryWidthError(f"the question's vector is {len(query)} wide; the passages' are {self.width}")
 
     def _call(self, fn: Callable[[], Any]) -> Any:
         """Run one call on the collection. If it fails (another process rebuilt
-        it, say), open the collection again, rebuilding it if needed, and try
-        once more; a second failure is a VectorStoreError."""
+        it, say), open the collection again and try once more, but never
+        rebuild it here: a collection now holding another build, or a second
+        failure, is a VectorStoreError and this process searches in memory."""
         try:
             return fn()
         except Exception as first:
             try:
-                self._col = self._open(self._vectors_fn)
+                self._col = self._open(None)
                 return fn()
             except Exception as e:
-                if getattr(e, "dalil_embedder", False):
-                    raise  # the embedder failed during the rebuild, not the store
                 raise VectorStoreError(f"{type(first).__name__}: {str(first)[:160]}") from e
 
     def candidates(self, query: Sequence[float], n: int) -> list[tuple[int, float]]:
@@ -336,5 +368,8 @@ class ChromaVectors:
         wanted = [self.ids[i] for i in indices]
         if not wanted:
             return {}
+        self._check_width(query)
         r = self._call(lambda: self._col.get(ids=wanted, include=["embeddings"]))
+        if sorted(r["ids"]) != sorted(wanted):
+            raise VectorStoreError(f"asked the collection for {len(wanted)} vectors, got {len(r['ids'])}")
         return dict(self._dots(query, r["ids"], r["embeddings"]))

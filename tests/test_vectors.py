@@ -440,3 +440,104 @@ def test_health_says_when_the_store_is_not_open_or_search_fell_to_keywords():
     down = r.HybridRetriever(r.Retriever(PASSAGES), Down())
     down.search("gratuity", 2)
     assert down.search_status()["store"] == "keywords" and "did not answer" in down.search_status()["label"]
+
+
+# --- review round 3: no question fails or waits because of the vector store ------------
+
+
+@needs_chroma
+def test_an_unknown_id_or_missing_rows_from_the_store_fall_back_to_memory(tmp_path, monkeypatch):
+    emb = LetterEmbedder()
+    expected = r.HybridRetriever(r.Retriever(PASSAGES), emb, store="memory").search("gratuity", len(PASSAGES))
+    chroma = r.HybridRetriever(r.Retriever(PASSAGES), emb, store="chroma", store_dir=tmp_path / "a")
+    store = chroma.vector_index()
+    real = store._col.query
+
+    def foreign(*args, **kwargs):
+        out = real(*args, **kwargs)
+        out["ids"][0][0] = "not-a-passage"
+        return out
+
+    monkeypatch.setattr(store._col, "query", foreign)
+    assert [h.passage_id for h in chroma.search("gratuity", len(PASSAGES))] == [h.passage_id for h in expected]
+    assert chroma.last_search["store"] == "memory"
+
+    chroma = r.HybridRetriever(r.Retriever(PASSAGES), emb, store="chroma", store_dir=tmp_path / "b")
+    store = chroma.vector_index()
+    real_get = store._col.get
+    monkeypatch.setattr(store._col, "get", lambda *a, **k: {"ids": [], "embeddings": []})
+    monkeypatch.setattr(store, "top", lambda q, n: [(0, 0.5)])  # leaves the other hits to be filled in
+    hits = chroma.search("gratuity", 3)
+    assert hits and chroma.last_search["store"] == "memory" and chroma.store_failures == 1
+    assert real_get  # the real get was replaced only for this store
+
+
+@needs_chroma
+def test_a_question_vector_of_another_width_is_answered_from_keywords(tmp_path, passages):
+    from dalil.pipeline import Pipeline
+    from dalil.store import Store
+
+    class Wider(LetterEmbedder):
+        def embed_query(self, text):
+            return [1.0] * 9
+
+    for store, folder in (("chroma", tmp_path / "s"), ("memory", None)):
+        hyb = r.HybridRetriever(r.Retriever(APP_PASSAGES), Wider(), store=store, store_dir=folder)
+        hits = hyb.search("renew the resident card", 2)
+        assert [h.passage_id for h in hits] == [h.passage_id for h in r.Retriever(APP_PASSAGES).search(
+            "renew the resident card", 2)]
+        assert hyb.last_search["store"] == "keywords" and "wide" in hyb.last_search["reason"]
+        assert hyb.store_failures == 0
+    pipeline = Pipeline(Store(tmp_path / "dalil.db"), hyb, passages, zetaris_factory=None, rules=())
+    searches: list = []
+    pipeline.search("renew the resident card", set(), searches=searches)
+    assert searches[0]["store"] == "keywords" and "wide" in searches[0]["reason"]
+
+
+@needs_chroma
+def test_a_held_build_lock_is_waited_on_briefly_then_search_uses_memory(tmp_path, monkeypatch):
+    import fcntl
+
+    monkeypatch.setattr(v, "LOCK_WAIT", 0.2)
+    folder = tmp_path / "s"
+    folder.mkdir()
+    with open(folder / ".dalil-build.lock", "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)  # another process building
+        chroma = r.HybridRetriever(r.Retriever(PASSAGES), LetterEmbedder(), store="chroma", store_dir=folder)
+        hits = chroma.search("gratuity", 2)
+        fcntl.flock(held, fcntl.LOCK_UN)
+    assert len(hits) == 2 and chroma.last_search["store"] == "memory"
+    assert "another process" in chroma.search_status()["error"]
+
+
+@needs_chroma
+def test_a_collection_rebuilt_by_another_process_is_not_rebuilt_back(tmp_path, monkeypatch):
+    emb = LetterEmbedder()
+    chroma = r.HybridRetriever(r.Retriever(PASSAGES), emb, store="chroma", store_dir=tmp_path / "s")
+    store = chroma.vector_index()
+    # Another process with other passages for the same file rebuilt the collection.
+    other = v.ChromaVectors(tmp_path / "s", [f"x{i}" for i in range(4)], "other-build",
+                            lambda: rand_vectors(4, 6, 15))
+    assert other.rebuilt
+    calls = []
+    real = store._col.query
+
+    def gone(*args, **kwargs):
+        if not calls:
+            calls.append(1)
+            raise RuntimeError("collection was replaced")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(store._col, "query", gone)
+    hits = chroma.search("gratuity", 2)
+    assert len(hits) == 2 and chroma.last_search["store"] == "memory"
+    meta = v._client(tmp_path / "s").get_collection(v.COLLECTION, embedding_function=None).metadata
+    assert meta["dalil_signature"] == "other-build"  # left as the other process built it
+
+
+def test_auto_is_memory_on_a_host_without_file_locks(monkeypatch):
+    import importlib.util
+
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None if name == "fcntl" else real(name, *a))
+    assert not v.chroma_installed() and v.resolve({}) == "memory"

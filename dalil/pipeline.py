@@ -378,7 +378,8 @@ class Pipeline:
         """Keep the store and time of the search this thread just ran."""
         info = getattr(self.retriever, "last_search", None)
         if searches is not None and isinstance(info, dict) and info:
-            searches.append({"store": info.get("store"), "ms": info.get("ms")})
+            searches.append({"store": info.get("store"), "ms": info.get("ms"),
+                             **({"reason": info["reason"]} if info.get("reason") else {})})
 
     @staticmethod
     def _all_claims_cut(check: dict[str, Any]) -> bool:
