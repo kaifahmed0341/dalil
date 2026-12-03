@@ -1,13 +1,16 @@
 """How long a search takes, in memory and in ChromaDB.
 
     DALIL_EMBED_URL=http://127.0.0.1:8792/v1 uv run --extra itu python scripts/measure_search.py \
-        [--passages build/passages.jsonl] [--sizes 10000,100000] [--skip-synthetic]
+        [--passages build/passages.jsonl] [--sizes 10000,100000] [--queries 3] [--skip-synthetic] \
+        [--store-dir FOLDER]
 
 Part 1, the real knowledge base: every question in eval/citations.jsonl is
 searched once to warm up, then once more with each store, and the script
 prints the median and 90th percentile of each part of the search: embedding
 the question (the embedding server), keyword search (BM25), vector search and
-fusion. The ChromaDB store is the one the app uses, under build/vectors/.
+fusion. The ChromaDB store is built in a temporary folder and deleted
+afterwards, so the script never touches a running server's store under
+build/vectors/; --store-dir names another folder to use and keep.
 
 Part 2, SYNTHETIC: random unit vectors of the same width as the model's, at
 each size in --sizes, and the vector search alone. These vectors are random
@@ -52,7 +55,7 @@ def pct(values: list[float], q: float) -> float:
     return ordered[min(len(ordered) - 1, int(round(q * (len(ordered) - 1))))]
 
 
-def real(passages: Path, questions: list[str]) -> None:
+def real(passages: Path, questions: list[str], store_dir: Path) -> None:
     from dalil.embed import HTTPEmbedder
 
     embedder = HTTPEmbedder()
@@ -62,7 +65,7 @@ def real(passages: Path, questions: list[str]) -> None:
     stores = {"memory": HybridRetriever(lexical, embedder, store="memory")}
     if vstore.chroma_installed():
         stores["chroma"] = HybridRetriever(lexical, embedder, store="chroma",
-                                           store_dir=vstore.store_dir(passages))
+                                           store_dir=store_dir)
     else:
         print("chromadb is not installed; measuring memory only (uv sync --extra itu)")
     for name, retriever in stores.items():
@@ -137,7 +140,9 @@ def main() -> None:
     ap.add_argument("--passages", type=Path, default=ROOT / "build" / "passages.jsonl")
     ap.add_argument("--questions", type=Path, default=ROOT / "eval" / "citations.jsonl")
     ap.add_argument("--sizes", default="10000,100000")
-    ap.add_argument("--queries", type=int, default=5, help="synthetic searches per size")
+    ap.add_argument("--queries", type=int, default=3, help="synthetic searches per size")
+    ap.add_argument("--store-dir", type=Path, help="ChromaDB folder for the real knowledge base "
+                    "(default: a temporary folder, deleted afterwards)")
     ap.add_argument("--skip-synthetic", action="store_true")
     ap.add_argument("--skip-real", action="store_true")
     args = ap.parse_args()
@@ -146,7 +151,13 @@ def main() -> None:
     if not args.skip_real:
         questions = [json.loads(line)["question"] for line in args.questions.read_text("utf-8").splitlines()
                      if line.strip()]
-        real(args.passages.resolve(), questions)
+        temp = None if args.store_dir else Path(tempfile.mkdtemp(prefix="dalil-measure-"))
+        try:
+            real(args.passages.resolve(), questions, args.store_dir or temp)
+        finally:
+            if temp is not None:
+                vstore._CLIENTS.pop(str(temp.resolve()), None)
+                shutil.rmtree(temp, ignore_errors=True)
         from dalil.embed import HTTPEmbedder
         dim = len(HTTPEmbedder().embed_query("width"))
     if not args.skip_synthetic:

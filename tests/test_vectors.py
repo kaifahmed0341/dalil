@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import random
 import socket
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -203,16 +204,22 @@ def test_hybrid_with_chroma_matches_hybrid_in_memory(tmp_path):
     assert status["label"] == f"Search: keywords and vector database (ChromaDB), {len(PASSAGES)} vectors"
 
 
-@needs_chroma
-def test_a_failing_store_falls_back_to_memory_without_failing_the_question(tmp_path):
-    emb = LetterEmbedder()
-    chroma = r.HybridRetriever(r.Retriever(PASSAGES), emb, store="chroma", store_dir=tmp_path / "s")
-    expected = r.HybridRetriever(r.Retriever(PASSAGES), emb, store="memory").search("gratuity", 4)
-
+def break_collection(store, monkeypatch):
+    """Make every call on the collection fail, and reopening it too."""
     def broken(*args, **kwargs):
         raise RuntimeError("collection gone")
 
-    chroma.vector_index().top = broken
+    monkeypatch.setattr(store._col, "query", broken)
+    monkeypatch.setattr(store._col, "get", broken)
+    monkeypatch.setattr(store, "_open", broken)
+
+
+@needs_chroma
+def test_a_store_that_stays_broken_falls_back_to_memory_without_failing_the_question(tmp_path, monkeypatch):
+    emb = LetterEmbedder()
+    chroma = r.HybridRetriever(r.Retriever(PASSAGES), emb, store="chroma", store_dir=tmp_path / "s")
+    expected = r.HybridRetriever(r.Retriever(PASSAGES), emb, store="memory").search("gratuity", 4)
+    break_collection(chroma.vector_index(), monkeypatch)
     hits = chroma.search("gratuity", 4)
     assert [h.passage_id for h in hits] == [h.passage_id for h in expected]
     assert chroma.last_search["store"] == "memory" and chroma.store_failures == 1
@@ -224,6 +231,7 @@ def test_search_status_without_an_embedder_or_in_memory():
     assert r.HybridRetriever(r.Retriever(PASSAGES)).search_status() == {
         "store": "keywords", "vectors": 0, "label": "Search: keywords only"}
     hyb = r.HybridRetriever(r.Retriever(PASSAGES), LetterEmbedder())
+    hyb.search("visa", 1)
     assert hyb.search_status()["label"] == f"Search: keywords and vectors in memory, {len(PASSAGES)} vectors"
 
 
@@ -245,9 +253,10 @@ def test_health_names_the_search_and_the_audit_records_the_store(tmp_path, passa
     hyb = r.HybridRetriever(r.Retriever(APP_PASSAGES), LetterEmbedder())
     pipeline = Pipeline(Store(tmp_path / "dalil.db"), hyb, passages, zetaris_factory=None, rules=())
     client = TestClient(create_app(pipeline, web_dir=None), base_url="http://127.0.0.1")
+    assert client.get("/api/health").json()["search"]["label"] == "Search: vector store not opened yet"
+    qid = client.post("/api/questions", json={"question": "How early can I renew the resident card?"}).json()["id"]
     health = client.get("/api/health").json()
     assert health["search"]["label"] == f"Search: keywords and vectors in memory, {len(APP_PASSAGES)} vectors"
-    qid = client.post("/api/questions", json={"question": "How early can I renew the resident card?"}).json()["id"]
     retrieved = [a for a in client.get(f"/api/questions/{qid}").json()["audit"] if a["kind"] == "retrieved"]
     assert retrieved[0]["detail"]["store"] == "memory"
     assert isinstance(retrieved[0]["detail"]["search_ms"], float)
@@ -271,7 +280,7 @@ def test_a_disk_error_opening_the_store_falls_back_to_memory_not_keywords(tmp_pa
 
 
 @needs_chroma
-def test_store_failure_with_the_embedder_down_answers_with_keywords(tmp_path):
+def test_falling_back_needs_no_embedder(tmp_path, monkeypatch):
     class Flaky(LetterEmbedder):
         down = False
 
@@ -281,19 +290,11 @@ def test_store_failure_with_the_embedder_down_answers_with_keywords(tmp_path):
             return super().embed(texts)
 
     emb = Flaky()
-    r.HybridRetriever(r.Retriever(PASSAGES), emb, store="chroma", store_dir=tmp_path / "s").search("visa", 2)
-    # A fresh process opens the built store without loading the passage vectors.
     chroma = r.HybridRetriever(r.Retriever(PASSAGES), emb, store="chroma", store_dir=tmp_path / "s")
-    chroma.vector_index()
-    emb.down = True
-
-    def broken(*args, **kwargs):
-        raise RuntimeError("collection gone")
-
-    chroma.vector_index().top = broken
+    break_collection(chroma.vector_index(), monkeypatch)
+    emb.down = True  # passage embeddings unreachable; the question's own still works
     hits = chroma.search("gratuity", 2)
-    assert [h.passage_id for h in hits] == [h.passage_id for h in r.Retriever(PASSAGES).search("gratuity", 2)]
-    assert chroma.last_search["store"] == "keywords" and chroma.store_failures == 0
+    assert chroma.last_search["store"] == "memory" and len(hits) == 2
 
 
 @needs_chroma
@@ -319,3 +320,123 @@ def test_an_unreadable_collection_is_rebuilt(tmp_path, monkeypatch):
 def test_memory_store_keeps_unit_vectors_as_given():
     vecs = [r._unit(x) for x in rand_vectors(5, 4, 11)]
     assert v.MemoryVectors(vecs, normalised=True)._vectors == vecs
+
+
+# --- review round 2 --------------------------------------------------------------------
+
+
+def test_last_search_is_kept_per_thread():
+    import threading
+
+    hyb = r.HybridRetriever(r.Retriever(PASSAGES), LetterEmbedder())
+    hyb.search("gratuity", 2)
+    mine = dict(hyb.last_search)
+    other: dict = {}
+
+    def elsewhere():
+        hyb.last_search = {"store": "keywords", "ms": 1.0}
+        other.update(hyb.last_search)
+
+    t = threading.Thread(target=elsewhere)
+    t.start()
+    t.join()
+    assert hyb.last_search == mine and other["store"] == "keywords"
+
+
+def test_the_audit_records_every_search_of_a_question(tmp_path, passages):
+    from dalil.pipeline import Pipeline
+    from dalil.store import Store
+
+    hyb = r.HybridRetriever(r.Retriever(APP_PASSAGES), LetterEmbedder())
+    pipeline = Pipeline(Store(tmp_path / "dalil.db"), hyb, passages, zetaris_factory=None, rules=())
+    searches: list = []
+    pipeline.search("renew the resident card", set(), english="renew the resident card", searches=searches)
+    assert [x["store"] for x in searches] == ["memory", "memory"]
+
+
+@needs_chroma
+def test_an_embedder_error_is_not_a_store_failure(tmp_path):
+    class Wrong(LetterEmbedder):
+        def embed(self, texts):
+            if len(texts) > 1:
+                raise ValueError("wrong reply")
+            return super().embed(texts)
+
+    chroma = r.HybridRetriever(r.Retriever(PASSAGES), Wrong(), store="chroma", store_dir=tmp_path / "s")
+    with pytest.raises(ValueError):
+        chroma.search("gratuity", 2)
+    assert chroma.store_failures == 0 and chroma._index is None
+
+
+@needs_chroma
+def test_one_failed_call_reopens_the_collection_and_stays_on_chroma(tmp_path, monkeypatch):
+    emb = LetterEmbedder()
+    chroma = r.HybridRetriever(r.Retriever(PASSAGES), emb, store="chroma", store_dir=tmp_path / "s")
+    store = chroma.vector_index()
+    real = store._col.query
+    calls = []
+
+    def once(*args, **kwargs):
+        if not calls:
+            calls.append(1)
+            raise RuntimeError("collection was rebuilt by another process")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(store._col, "query", once)
+    hits = chroma.search("gratuity", 3)
+    assert len(hits) == 3 and chroma.last_search["store"] == "chroma" and chroma.store_failures == 0
+
+
+@needs_chroma
+def test_a_collection_with_other_vectors_is_stale_and_a_wrong_width_is_refused(tmp_path):
+    ids = [f"p{i}" for i in range(20)]
+    first, second = rand_vectors(20, 8, 12), rand_vectors(20, 8, 13)
+    texts = ["same text"] * 20
+    sig = lambda vecs: v.signature(ids, texts, "m", "p", *v.vector_digest([r._unit(x) for x in vecs]))
+    assert sig(first) != sig(second)
+    assert v.ChromaVectors(tmp_path / "s", ids, sig(first), lambda: first).rebuilt
+    store = v.ChromaVectors(tmp_path / "s", ids, sig(second), lambda: second)
+    assert store.rebuilt and store.width == 8
+    assert not v.ChromaVectors(tmp_path / "s", ids, sig(second), lambda: second).rebuilt
+    with pytest.raises(ValueError, match="wide"):
+        store.top([1.0] * 9, 5)
+
+
+@needs_chroma
+def test_two_builders_of_one_folder_take_turns(tmp_path):
+    import threading
+
+    vecs = rand_vectors(200, 16, 14)
+    ids = [f"p{i}" for i in range(200)]
+    built: list = []
+    errors: list = []
+
+    def build():
+        try:
+            built.append(v.ChromaVectors(tmp_path / "s", ids, "sig", lambda: vecs).rebuilt)
+        except Exception as e:  # pragma: no cover - the failure being guarded against
+            errors.append(e)
+
+    threads = [threading.Thread(target=build) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors and sorted(built) == [False, False, True]
+
+
+def test_measure_search_uses_its_own_folder_by_default():
+    text = (Path(__file__).resolve().parent.parent / "scripts" / "measure_search.py").read_text("utf-8")
+    assert 'tempfile.mkdtemp(prefix="dalil-measure-")' in text and "vstore.store_dir(" not in text
+
+
+def test_health_says_when_the_store_is_not_open_or_search_fell_to_keywords():
+    class Down(LetterEmbedder):
+        def embed(self, texts):
+            raise ConnectionRefusedError("down")
+
+    hyb = r.HybridRetriever(r.Retriever(PASSAGES), LetterEmbedder())
+    assert hyb.search_status()["label"] == "Search: vector store not opened yet"
+    down = r.HybridRetriever(r.Retriever(PASSAGES), Down())
+    down.search("gratuity", 2)
+    assert down.search_status()["store"] == "keywords" and "did not answer" in down.search_status()["label"]

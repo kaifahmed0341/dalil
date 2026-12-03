@@ -339,7 +339,8 @@ class Pipeline:
         self.store.event(qid, "translated", {"ok": bool(english), "english": english})
         return english
 
-    def search(self, question: str, avoid: set[str], english: str = "") -> list[Hit]:
+    def search(self, question: str, avoid: set[str], english: str = "",
+               searches: list[dict[str, Any]] | None = None) -> list[Hit]:
         """Top k hits, leaving out `avoid` and filling up from further down the ranking.
 
         For a question about what a law covers, the scope article of each law
@@ -354,8 +355,10 @@ class Pipeline:
         # still leaves k passages.
         depth = 2 * self.k + len(avoid)
         hits = self.retriever.search(query, depth)
+        self._note_search(searches)
         if english:
             hits = fuse(self.retriever.search(english_query, depth), hits)
+            self._note_search(searches)
         hits = [h for h in hits if h.passage_id not in avoid]
         hits = self.on_subject(english or question, hits)[: self.k]
         if not is_scope_question(question) or not self.laws:
@@ -370,6 +373,12 @@ class Pipeline:
         extra = [pid for pid in scope_passages(wanted, self.passages)
                  if pid not in have and pid not in avoid][:SCOPE_ADD]
         return [self._hit(pid) for pid in extra] + hits
+
+    def _note_search(self, searches: list[dict[str, Any]] | None) -> None:
+        """Keep the store and time of the search this thread just ran."""
+        info = getattr(self.retriever, "last_search", None)
+        if searches is not None and isinstance(info, dict) and info:
+            searches.append({"store": info.get("store"), "ms": info.get("ms")})
 
     @staticmethod
     def _all_claims_cut(check: dict[str, Any]) -> bool:
@@ -526,13 +535,15 @@ class Pipeline:
             english = self.english_query(qid, q)
             past = self.recall(qid, q, english)
             started = time.perf_counter()
-            hits = self.search(q, past.avoid, english)
+            searches: list[dict[str, Any]] = []
+            hits = self.search(q, past.avoid, english, searches)
             searched = round((time.perf_counter() - started) * 1000, 1)
-            store = (getattr(self.retriever, "last_search", None) or {}).get("store")
+            stores = list(dict.fromkeys(str(x["store"]) for x in searches if x.get("store")))
             self.store.event(qid, "retrieved", {
                 "k": self.k, "hits": len(hits),
                 "top": [{"passage_id": h.passage_id, "score": round(h.score, 3)} for h in hits[:3]],
-                "search_ms": searched, **({"store": store} if store else {}),
+                "search_ms": searched,
+                **({"store": "+".join(stores), "searches": searches} if stores else {}),
             })
             # Open data answers how many or how much. A question that only
             # mentions a subject a rule covers, such as "Can I get my Emirates

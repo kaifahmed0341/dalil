@@ -20,8 +20,9 @@ without the package, and ``memory`` is the in-memory search Dalil had before.
 
 The collection is built from Dalil's cached embeddings the first time it is
 needed, and rebuilt whenever it does not match the passages: their count and a
-hash of every passage id with the text that was embedded, the embedding model
-and its prefix. A stale collection is never searched.
+hash of every passage id with the text that was embedded, the embedding model,
+its prefix, and the vectors' width and values. A file lock lets one process
+build a folder's collection at a time. A stale collection is never searched.
 
 ChromaDB's ranking must equal the exact one. The index is asked for more
 candidates than wanted (``MARGIN`` more), searched with a wide ``ef_search``,
@@ -101,9 +102,22 @@ def store_dir(passages_path: Path | str, environ: Mapping[str, str] | None = Non
     return root / name
 
 
-def signature(ids: Sequence[str], texts: Sequence[str], model: str = "", prefix: str = "") -> str:
-    """A hash of every passage id with the text embedded for it, the model and its prefix."""
-    h = hashlib.sha256(f"model {model}\nprefix {prefix}\ncount {len(ids)}\n".encode("utf-8"))
+def vector_digest(vectors: Sequence[Sequence[float]]) -> tuple[int, str]:
+    """The vectors' width and a hash of their values, as the store keeps them (32-bit)."""
+    import numpy as np
+
+    if not len(vectors):
+        return 0, hashlib.sha256(b"").hexdigest()
+    arr = np.asarray(vectors, dtype=np.float64).astype(np.float32)
+    return int(arr.shape[1]), hashlib.sha256(arr.tobytes()).hexdigest()
+
+
+def signature(ids: Sequence[str], texts: Sequence[str], model: str = "", prefix: str = "",
+              width: int = 0, vectors: str = "") -> str:
+    """A hash of every passage id with the text embedded for it, the model, its
+    prefix, the vectors' width and a digest of the vectors themselves."""
+    h = hashlib.sha256(f"model {model}\nprefix {prefix}\ncount {len(ids)}\nwidth {width}\nvectors {vectors}\n"
+                       .encode("utf-8"))
     for pid, text in zip(ids, texts, strict=True):
         h.update(pid.encode("utf-8") + b"\0" + text.encode("utf-8") + b"\0")
     return h.hexdigest()
@@ -202,6 +216,8 @@ class ChromaVectors:
         self.construction = {"ef_construction": EF_CONSTRUCTION, "max_neighbors": MAX_NEIGHBORS,
                              **(construction or {})}
         self.rebuilt = False
+        self.width = 0
+        self._vectors_fn = vectors
         self._client = _client(self.directory)
         self._col = self._open(vectors)
 
@@ -214,6 +230,19 @@ class ChromaVectors:
                 and col.count() == len(self.ids))
 
     def _open(self, vectors: Callable[[], Sequence[Sequence[float]]]) -> Any:
+        # One process at a time checks and builds a folder's collection, so a
+        # script never deletes a collection while a server is building it.
+        import fcntl
+
+        self.directory.mkdir(parents=True, exist_ok=True)
+        with open(self.directory / ".dalil-build.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                return self._open_locked(vectors)
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+    def _open_locked(self, vectors: Callable[[], Sequence[Sequence[float]]]) -> Any:
         from chromadb.errors import NotFoundError
 
         broken = False
@@ -231,6 +260,7 @@ class ChromaVectors:
                 hnsw = (getattr(col, "configuration", None) or {}).get("hnsw") or {}
             if (hnsw.get("ef_search") or 0) < self.ef_search:
                 col.modify(configuration={"hnsw": {"ef_search": self.ef_search}})
+            self.width = int((col.metadata or {}).get("dalil_width") or 0)
             return col
         return self._build(vectors, stale=col is not None or broken)
 
@@ -252,8 +282,10 @@ class ChromaVectors:
             batch = np.asarray(vecs[start:end], dtype=np.float64)
             norms = np.linalg.norm(batch, axis=1, keepdims=True)
             col.add(ids=self.ids[start:end], embeddings=batch / np.where(norms == 0, 1.0, norms))
+        self.width = len(vecs[0]) if len(vecs) else 0
         # The signature goes on last, so a build cut short is seen as stale next time.
-        col.modify(metadata={"dalil_signature": self.signature, "dalil_count": len(self.ids)})
+        col.modify(metadata={"dalil_signature": self.signature, "dalil_count": len(self.ids),
+                             "dalil_width": self.width})
         self.rebuilt = True
         return col
 
@@ -264,8 +296,28 @@ class ChromaVectors:
         sims = np.asarray(embeddings, dtype=np.float64) @ q if len(ids) else []
         return [(self._index[pid], float(s)) for pid, s in zip(ids, sims)]
 
+    def _check_width(self, query: Sequence[float]) -> None:
+        if self.width and len(query) != self.width:
+            raise ValueError(f"the question's vector is {len(query)} wide; the collection holds {self.width}")
+
+    def _call(self, fn: Callable[[], Any]) -> Any:
+        """Run one call on the collection. If it fails (another process rebuilt
+        it, say), open the collection again, rebuilding it if needed, and try
+        once more; a second failure is a VectorStoreError."""
+        try:
+            return fn()
+        except Exception as first:
+            try:
+                self._col = self._open(self._vectors_fn)
+                return fn()
+            except Exception as e:
+                if getattr(e, "dalil_embedder", False):
+                    raise  # the embedder failed during the rebuild, not the store
+                raise VectorStoreError(f"{type(first).__name__}: {str(first)[:160]}") from e
+
     def candidates(self, query: Sequence[float], n: int) -> list[tuple[int, float]]:
         """The index's own nearest n, by ChromaDB's distance, without the exact re-ordering."""
+        self._check_width(query)
         r = self._col.query(query_embeddings=[list(query)], n_results=min(n, len(self.ids)),
                             include=["distances"])
         return sorted(((self._index[pid], 1.0 - float(d)) for pid, d in zip(r["ids"][0], r["distances"][0])),
@@ -274,13 +326,15 @@ class ChromaVectors:
     def top(self, query: Sequence[float], n: int) -> list[tuple[int, float]]:
         if not self.ids or n <= 0:
             return []
-        r = self._col.query(query_embeddings=[list(query)], n_results=min(n + self.margin, len(self.ids)),
-                            include=["embeddings"])
+        self._check_width(query)
+        r = self._call(lambda: self._col.query(query_embeddings=[list(query)],
+                                               n_results=min(n + self.margin, len(self.ids)),
+                                               include=["embeddings"]))
         return _top(self._dots(query, r["ids"][0], r["embeddings"][0]), n)
 
     def scores(self, query: Sequence[float], indices: Iterable[int]) -> dict[int, float]:
         wanted = [self.ids[i] for i in indices]
         if not wanted:
             return {}
-        r = self._col.get(ids=wanted, include=["embeddings"])
+        r = self._call(lambda: self._col.get(ids=wanted, include=["embeddings"]))
         return dict(self._dots(query, r["ids"], r["embeddings"]))

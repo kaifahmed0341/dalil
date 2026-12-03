@@ -281,7 +281,8 @@ class HybridRetriever:
         self.dense_failures = 0
         self.store_failures = 0
         self.store_error = ""
-        self.last_search: dict[str, Any] = {}
+        self.keywords_only = False  # the last search fell back to BM25
+        self._local = threading.local()
 
     def _passage_vectors(self) -> list[Sequence[float]]:
         if self._vectors is None:
@@ -299,46 +300,52 @@ class HybridRetriever:
             self._vectors = [_unit(v) for v in vectors]
         return self._vectors
 
-    def _signature(self) -> str:
+    @property
+    def last_search(self) -> dict[str, Any]:
+        """Which store answered this thread's last search, and how long each part took.
+        Kept per thread, so a question answered at the same time cannot overwrite it."""
+        return getattr(self._local, "info", {})
+
+    @last_search.setter
+    def last_search(self, info: dict[str, Any]) -> None:
+        self._local.info = info
+
+    def _signature(self, vectors: Sequence[Sequence[float]]) -> str:
         from dalil import vectors as vstore
         passages = self.lexical.passages
+        width, digest = vstore.vector_digest(vectors)
         return vstore.signature([p["passage_id"] for p in passages], [Retriever.index_text(p) for p in passages],
                                 model=str(getattr(self.embedder, "model", type(self.embedder).__name__)),
-                                prefix=str(getattr(self.embedder, "passage_prefix", "")))
+                                prefix=str(getattr(self.embedder, "passage_prefix", "")),
+                                width=width, vectors=digest)
 
     def vector_index(self) -> Any:
-        """The vector store, opened (and built if needed) on first use."""
+        """The vector store, opened (and built if needed) on first use.
+
+        An error from the embedder while getting the passage vectors propagates
+        as it did before the store existed; any error from ChromaDB itself
+        comes out as a VectorStoreError."""
         with self._index_lock:
             if self._index is None:
                 from dalil import vectors as vstore
+                vectors = self._passage_vectors()
                 if self.store == "chroma":
                     assert self.store_dir is not None
-
-                    def vectors() -> list[Sequence[float]]:
-                        try:
-                            return self._passage_vectors()
-                        except OSError as e:  # the embedder, not the store
-                            e.dalil_embedder = True  # type: ignore[attr-defined]
-                            raise
-
                     try:
                         self._index = vstore.ChromaVectors(
-                            self.store_dir, [p["passage_id"] for p in self.lexical.passages], self._signature(),
-                            vectors)
-                    except OSError as e:
-                        if getattr(e, "dalil_embedder", False):
-                            raise
-                        # A disk or permission error in ChromaDB is a store error.
+                            self.store_dir, [p["passage_id"] for p in self.lexical.passages],
+                            self._signature(vectors), lambda: vectors)
+                    except vstore.VectorStoreError:
+                        raise
+                    except Exception as e:
                         raise vstore.VectorStoreError(f"{type(e).__name__}: {e}") from e
                 else:
-                    self._index = vstore.MemoryVectors(self._passage_vectors(), normalised=True)
+                    self._index = vstore.MemoryVectors(vectors, normalised=True)
             return self._index
 
     def _fall_back(self, error: Exception) -> Any:
-        """The vector store failed while answering: search in memory from now on."""
+        """The vector store failed for good: search in memory from now on."""
         from dalil import vectors as vstore
-        # Built first: if the vectors cannot be had (embedder down), the caller
-        # answers with keywords and the store is tried again next time.
         index = vstore.MemoryVectors(self._passage_vectors(), normalised=True)
         self.store_failures += 1
         self.store_error = f"{type(error).__name__}: {str(error)[:160]}"
@@ -347,18 +354,10 @@ class HybridRetriever:
             self._index = index
         return index
 
-    def _dense(self, qvec: Sequence[float], index: Any) -> tuple[Any, list[tuple[int, float]]]:
-        try:
-            return index, index.top(qvec, self.pool)
-        except Exception as e:
-            if index.name == "memory":
-                raise
-            index = self._fall_back(e)
-            return index, index.top(qvec, self.pool)
-
     def search(self, query: str, k: int = 8) -> list[Hit]:
         if self.embedder is None:
             return self.lexical.search(query, k)
+        from dalil.vectors import VectorStoreError
         t0 = time.perf_counter()
         bm25 = self.lexical.scores(query)
         lexical = _top(bm25.items(), self.pool)
@@ -369,13 +368,10 @@ class HybridRetriever:
             t2 = time.perf_counter()
             try:
                 index = self.vector_index()
-            except OSError:
-                raise
-            except Exception as e:
-                if self.store == "memory":
-                    raise
+                dense = index.top(qvec, self.pool)
+            except VectorStoreError as e:
                 index = self._fall_back(e)
-            index, dense = self._dense(qvec, index)
+                dense = index.top(qvec, self.pool)
             t3 = time.perf_counter()
             fused: dict[int, float] = defaultdict(float)
             for ranking in (lexical, dense):
@@ -387,17 +383,17 @@ class HybridRetriever:
             if missing:
                 try:
                     cosine.update(index.scores(qvec, missing))
-                except Exception as e:
-                    if index.name == "memory":
-                        raise
+                except VectorStoreError as e:
                     index = self._fall_back(e)
                     cosine.update(index.scores(qvec, missing))
         except OSError:
             # The embedding server went away or timed out: answer with BM25
             # alone rather than fail. A wrong reply still raises.
             self.dense_failures += 1
+            self.keywords_only = True
             self.last_search = {"store": "keywords", "ms": _ms(time.perf_counter() - t0)}
             return [self.lexical.hit(i, s) for i, s in _top(bm25.items(), k)]
+        self.keywords_only = False
         hits = [self.lexical.hit(i, bm25.get(i, 0.0), cosine[i]) for i, _ in ranked]
         t4 = time.perf_counter()
         self.last_search = {"store": index.name, "embed_ms": _ms(t2 - t1), "keyword_ms": _ms(t1 - t0),
@@ -409,14 +405,18 @@ class HybridRetriever:
         n = len(self.lexical)
         if self.embedder is None:
             return {"store": "keywords", "vectors": 0, "label": "Search: keywords only"}
-        store = self._index.name if self._index is not None else self.store
-        if store == "chroma":
+        if self.keywords_only:
+            return {"store": "keywords", "vectors": 0,
+                    "label": "Search: keywords only, the embedding server did not answer the last search"}
+        if self._index is None:
+            return {"store": self.store, "vectors": n, "label": "Search: vector store not opened yet"}
+        if self._index.name == "chroma":
             label = f"Search: keywords and vector database (ChromaDB), {n:,} vectors"
         else:
             label = f"Search: keywords and vectors in memory, {n:,} vectors"
             if self.store_error:
                 label += " (the vector database failed)"
-        return {"store": store, "vectors": n, "label": label,
+        return {"store": self._index.name, "vectors": n, "label": label,
                 **({"error": self.store_error} if self.store_error else {})}
 
     def similarity(self, a: str, b: str) -> float | None:
