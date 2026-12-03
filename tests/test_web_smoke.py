@@ -114,6 +114,32 @@ DATA_RECORD["check"] = {"status": "pass", "answer": "There were 4242 transaction
                     "source_label": "queried from the local database"}]}]}
 
 
+UPDATES = {"knowledge_base": "hr-sample", "sources": {"folder": "kb/hr-sample/policies", "urls": 0,
+                                                     "check_every_seconds": 60},
+           "last_check": "2026-12-03T10:05:00Z", "last_change": "2026-12-03T10:01:00Z",
+           "documents": [{"doc_id": "annual-leave", "title": "Annual leave policy", "sha256": "b" * 64,
+                          "source_url": None, "last_changed": "2026-12-03T10:01:00Z"}],
+           "updates": [{"at": "2026-12-03T10:01:00Z", "trigger": "background check", "status": "applied",
+                        "documents": [{"doc_id": "annual-leave", "title": "Annual leave policy", "change": "changed",
+                                       "old_sha": "a" * 64, "new_sha": "b" * 64, "passages_removed": 1,
+                                       "passages_added": 1}]},
+                       {"at": "2026-12-03T09:00:00Z", "trigger": "background check", "status": "held",
+                        "documents": [{"doc_id": "expenses", "title": "Expenses policy", "change": "held",
+                                       "reason": "the new version has no text"}]}]}
+STALE_RECORD = copy.deepcopy(RECORD)
+STALE_RECORD.update({"id": "q1", "status": "awaiting_review", "review": None,
+                     "sources_changed": [{"doc_id": "doc-a", "title": "Sponsoring a family"}]})
+for _s in STALE_RECORD["check"]["sentences"]:
+    for _c in _s.get("citations", []):
+        if _c.get("doc_id"):
+            _c.update(version="a" * 64, changed_since=True)
+
+HEALTH_HR = {**HEALTH, "knowledge_base": {"id": "hr-sample", "name": "Company HR policies (sample)", "documents": 5,
+                                          "passages": 5, "updates": {"last_check": UPDATES["last_check"],
+                                                                     "last_change": UPDATES["last_change"],
+                                                                     "sources": UPDATES["sources"]}}}
+
+
 def summary(r: dict[str, Any]) -> dict[str, Any]:
     s = (r["check"] or {}).get("sentences", [])
     return {"id": r["id"], "question": r["question"], "status": r["status"], "created_at": r["created_at"],
@@ -131,6 +157,8 @@ def handle(route: Any, health: dict[str, Any]) -> None:
         body = [summary(r) for r in (RECORD, AR_RECORD, LIVE_RECORD, DATA_RECORD)]
     elif path.startswith("/api/questions/"):
         body = records.get(path.rsplit("/", 1)[1])
+    elif path == "/api/knowledge-base/updates":
+        body = UPDATES
     elif path.startswith("/api/documents/"):
         body = {"doc_id": "doc-a", "title": "Sponsoring a family", "publisher": "Example Authority",
                 "source_url": "https://example.ae/family", "page": 1, "text": PAGE_TEXT}
@@ -303,4 +331,45 @@ def test_header_names_the_search(browser):
     page.close()
     page = open_page(browser, "q1")  # an older server sends no search block
     assert page.locator("#health [data-search]").count() == 0
+    page.close()
+
+
+def test_header_shows_source_checks_and_the_updates_list(browser):
+    page = open_page(browser, "q1", health=HEALTH_HR)
+    line = page.locator("#health [data-updates]")
+    assert line.count() == 1 and "checked" in line.inner_text() and "last change" in line.inner_text()
+    page.locator("#updates-open").click()
+    dlg = page.locator("#updates-dialog")
+    dlg.locator("[data-sources]").wait_for()
+    text = dlg.inner_text()
+    assert "only the sources an administrator listed" in text and "kb/hr-sample/policies" in text
+    assert "Annual leave policy" in text and "passages 1 removed, 1 added" in text
+    assert "held, not applied. the new version has no text" in text.replace("Held", "held")
+    page.locator("#updates-close").click()
+    assert not dlg.is_visible()
+    page.close()
+    page = open_page(browser, "q1")  # a knowledge base without sources shows neither
+    assert page.locator("#health [data-updates]").count() == 0
+    page.close()
+
+
+def test_an_answer_whose_source_changed_cannot_be_approved_and_shows_the_old_text(browser):
+    page = browser.new_page(viewport={"width": 1920, "height": 1080})
+
+    def stale(route):
+        if route.request.url.split("#")[0].endswith("/api/questions/q1"):
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(STALE_RECORD))
+        else:
+            handle(route, HEALTH)
+
+    page.route("**/*", stale)
+    page.goto(f"{BASE}/#q1")
+    page.wait_for_selector("#answer-body:not([hidden])")
+    page.wait_for_timeout(300)
+    note = page.locator("#state-note [data-sources-changed]")
+    assert note.count() == 1 and "cannot be approved" in note.inner_text()
+    assert page.locator("#btn-approve").is_disabled()
+    page.locator("#draft .chip").first.click()
+    page.locator("#source-view [data-changed-since]").wait_for()
+    assert "as it was then" in page.locator("#source-view [data-changed-since]").inner_text()
     page.close()

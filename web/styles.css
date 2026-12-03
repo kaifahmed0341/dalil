@@ -456,3 +456,14 @@ a:hover { color: #063d3e; }
 .brand-mark { grid-row: 1 / span 2; display: block; width: 40px; height: 40px; }
 .brand-name, .brand-sub { grid-column: 2; }
 .brand-ar { font-family: var(--font-ar); color: var(--accent); font-weight: 600; font-size: 0.875em; margin-inline-start: 4px; }
+
+/* Knowledge-base updates */
+.link-btn { background: none; border: 0; padding: 0; color: var(--accent, #0b5f5a); text-decoration: underline; cursor: pointer; font: inherit; }
+.updates-dialog { max-width: min(720px, calc(100vw - 32px)); width: 100%; border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 16px 20px; }
+.updates-dialog::backdrop { background: rgba(0, 0, 0, 0.3); }
+.updates-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.updates-head h3 { margin: 0 auto 0 0; }
+.updates-dialog h4 { margin: 16px 0 4px; }
+.updates-docs, .updates-log { margin: 0; padding-left: 20px; }
+.updates-log > li { margin-bottom: 8px; }
+.updates-log li[data-status="held"] > strong, .updates-log li[data-status="failed"] > strong { color: var(--warn, #8a4b00); }

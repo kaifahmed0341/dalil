@@ -109,6 +109,34 @@ A question is searched twice: by its words (BM25) and by its meaning (its vector
 
 Embedding the question is the embedding server's time and moves with its load; the vector column is the stores' own difference. On 1,030 passages both are far below the 10 seconds the writer takes, so the vector database is not what makes Dalil fast today. It starts to matter as a knowledge base grows: on SYNTHETIC random vectors, not passages, the in-memory loop took about half a second at 10,000 vectors and five and a half seconds at 100,000, against 23 and 53 ms for ChromaDB. On such random vectors the index, with ChromaDB's default settings, found only 73% and 15% of the exact top 50, so a knowledge base that large must pass the gate above again, with the index's settings raised, before it is trusted. Details in [docs/evaluation.md](docs/evaluation.md).
 
+## Keeping the knowledge base current
+
+A knowledge base can name its sources in its profile, and Dalil then keeps it current by itself. It checks each source document's fingerprint (SHA-256). For a document that was added, changed or removed, and only that one, it reads the text, cuts new passages, embeds only passage texts it has never embedded, replaces that document's passages in the keyword index and in the vector database (by passage id, without rebuilding the collection), and swaps the new version into the running app. No restart, and a question already being answered finishes on the version it started with.
+
+- **When it checks.** Every `DALIL_KB_WATCH_SECONDS` seconds, or the profile's own `check_every_minutes`, while the app runs; watching is off unless that setting is above 0. Also on demand with "Check sources now" on the reviewer screen (`POST /api/knowledge-base/refresh`), and from a scheduler with `scripts/update_kb.py`.
+- **What it refuses.** An update with no text, with under half the previous text, or from a web address answering anything but 200 is held, not applied: the old version stays in use and the screen shows why. A web address that cannot be reached is recorded and skipped, so Dalil works with the network off.
+- **What is recorded.** Every update: when, what triggered it, and for each document its old and new fingerprint and how many passages were removed and added. The header shows the last check and the last change; "Updates" lists the sources, each document's last change and the recent updates.
+- **Old answers stay true.** Every version of every document is kept. An answer approved before a change still opens its source exactly as it was then, with a note that the document has changed since; approved answers citing it are no longer reused, because the knowledge base's fingerprint changed. An answer still waiting for review that cites a changed document shows a warning, and approving it is refused until the question is asked again.
+
+The UAE and UK knowledge bases name no sources, so none of this touches them.
+
+## Adding a knowledge base for another sector
+
+An administrator of the organisation names the trusted sources once, in the knowledge base's profile, and Dalil reads only those. It does not crawl, follow links or pick sources by itself. The worked example is `kb/hr-sample/`, five short HR policies written for this demo (they describe an invented company, not a real employer):
+
+```json
+{"id": "hr-sample", "name": "Company HR policies (sample)",
+ "sources": {"folder": "kb/hr-sample/policies", "check_every_minutes": 1}}
+```
+
+`sources` takes a folder of `.md`, `.txt`, `.html` and `.pdf` files, a list of web addresses (`"urls": [...]`, or the name of a file with one address per line), or both. One command creates a new knowledge base for, say, a clinic, with no code change:
+
+```bash
+uv run python scripts/new_kb.py --name "Clinic patient leaflets" --folder /path/to/leaflets --urls addresses.txt
+```
+
+It writes `kb/<id>/profile.json`, refuses to overwrite a knowledge base that exists, and builds it from the sources; the app also builds it on first load. Its files go under `build/kb/<id>/`, which git ignores. From then on, a file added to the folder or a changed page at a listed address is picked up as above. `kb/hr-sample/scenarios.json` holds seven questions for the sample, and `scripts/run_update_scenario.py` runs its update scenario: one number in a policy changes, the same question then answers with the new number, and the answer approved before still shows the old text.
+
 ## Policies covered
 
 | Field | Documents |

@@ -35,6 +35,15 @@
 
   <div id="notice" class="notice" role="alert" hidden></div>
 
+  <dialog id="updates-dialog" class="updates-dialog" aria-labelledby="updates-title">
+    <div class="updates-head">
+      <h3 id="updates-title">Knowledge base updates</h3>
+      <button type="button" class="btn" id="updates-check">Check sources now</button>
+      <button type="button" class="btn" id="updates-close">Close</button>
+    </div>
+    <div id="updates-body"></div>
+  </dialog>
+
   <main class="layout">
     <nav class="queue" aria-labelledby="queue-heading">
       <div class="queue-head">

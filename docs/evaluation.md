@@ -1,5 +1,18 @@
 # Evaluation
 
+## Knowledge base that updates itself, 3 December 2026
+
+At the head of `feat/knowledge-base-auto-update`, with the vector database on, Nemotron 3 Nano 4B drafting, one run each:
+
+| | Result |
+|---|---|
+| HR sample scenarios (`kb/hr-sample/scenarios.json`), 7 questions | 7 of 7: six answered from the right policy, the company-car question declined |
+| HR update scenario (`scripts/run_update_scenario.py`) | 6 of 6 steps: the background check picked up 25 to 28 days, the same question answered 28 and cited the new sentence, the approved answer still opened the old text marked as changed since |
+| Seven ITU scenarios, English | 10 of 10 steps |
+| The running app with `DALIL_KB_WATCH_SECONDS=60`: a sixth policy file dropped into the folder | picked up and swapped in within 45 seconds, no restart; a question about it was answered and cited from it; the file's removal was picked up the same way |
+
+The gate on the vector store still holds after an update: `tests/test_kb_updates.py` updates one document and removes another, then checks ChromaDB's top 50 against the exact top 50 on the new passages, and that the store was updated by passage id and not rebuilt.
+
 ## Vector database in the search path, 3 December 2026
 
 Passage vectors moved from a Python list into a ChromaDB collection per knowledge base (README, "How Dalil searches"). Measured on the same M3 Pro laptop with `DALIL_EMBED_URL=http://127.0.0.1:8792/v1 uv run --extra itu python scripts/measure_search.py`, 43 citation questions on 1,030 passages, median milliseconds, on a quiet machine:

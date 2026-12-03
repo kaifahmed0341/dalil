@@ -68,6 +68,9 @@ def main(argv: list[str] | None = None) -> int:
     store = Store(out / "scenarios.db")
     drafter = ExtractiveDrafter() if args.extractive else FallbackDrafter(LLMDrafter(), ExtractiveDrafter())
     profile = kb.load(args.kb or kb.active_id())
+    if profile.sources is not None and not Path(profile.passages).is_file():
+        from dalil.updates import Updater  # a knowledge base built from its sources, not built yet
+        Updater(profile).check("first build")
     if not args.extractive:
         drafter.primary.audience = profile.audience
         drafter.primary.manifest, drafter.primary.documents = profile.manifest, profile.documents

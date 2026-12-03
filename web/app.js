@@ -397,7 +397,10 @@
     ask: (question) => http("POST", "/api/questions", { question }),
     review: (id, body) => http("POST", "/api/questions/" + encodeURIComponent(id) + "/review", body),
     stopReuse: (id, body) => http("POST", "/api/questions/" + encodeURIComponent(id) + "/stop-reuse", body),
-    page: (doc, page) => http("GET", "/api/documents/" + encodeURIComponent(doc) + "/pages/" + encodeURIComponent(page)),
+    page: (doc, page, version) => http("GET", "/api/documents/" + encodeURIComponent(doc) + "/pages/" + encodeURIComponent(page)
+      + (version ? "?version=" + encodeURIComponent(version) : "")),
+    updates: () => http("GET", "/api/knowledge-base/updates"),
+    refresh: () => http("POST", "/api/knowledge-base/refresh"),
     fileUrl: (doc) => "/api/documents/" + encodeURIComponent(doc) + "/file",
     knowledgeBases: () => http("GET", "/api/knowledge-bases"),
     switchKnowledgeBase: (id) => http("POST", "/api/knowledge-base", { id }),
@@ -467,6 +470,8 @@
         return copy(p);
       },
       fileUrl: () => null,
+      updates: async () => ({ sources: null, documents: [], updates: [] }),
+      refresh: async () => { throw new Error("Sample data has no sources to check."); },
       knowledgeBases: async () => {
         await ready;
         const kb = fx.health.knowledge_base || { id: "sample", name: "Sample knowledge base", documents: null, passages: fx.health.passages };
@@ -499,6 +504,55 @@
     if (!msg) { n.hidden = true; n.textContent = ""; return; }
     n.textContent = msg;
     n.hidden = false;
+  }
+
+  // ---------- knowledge-base updates ----------
+  function clock(iso) {
+    if (!iso) return "never";
+    const d = new Date(iso);
+    if (isNaN(d)) return String(iso);
+    const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return d.toDateString() === new Date().toDateString() ? t : d.toLocaleDateString() + " " + t;
+  }
+
+  const CHANGE_WORDS = { added: "added", changed: "changed", removed: "removed", held: "held, not applied", unreachable: "could not be reached, skipped" };
+
+  async function openUpdates() {
+    const dlg = $("updates-dialog");
+    const body = clear($("updates-body"));
+    body.append(h("p", { class: "muted" }, "Loading..."));
+    if (!dlg.open) dlg.showModal();
+    let u;
+    try { u = await api.updates(); } catch (e) { clear(body).append(h("p", { class: "note note-warn" }, "Could not load the updates: " + e.message)); return; }
+    clear(body);
+    if (!u.sources) { body.append(h("p", null, "This knowledge base names no sources, so it is not updated automatically.")); return; }
+    const src = u.sources;
+    const where = [src.folder ? "the folder " + src.folder : null, src.urls ? plural(src.urls, "web address") : null].filter(Boolean).join(" and ");
+    body.append(
+      h("p", { "data-sources": "" }, "Dalil reads only the sources an administrator listed for this knowledge base: " + where + "."
+        + (src.check_every_seconds ? " It checks them every " + Math.round(src.check_every_seconds / 60) + " min while watching is on." : "")),
+      h("p", null, "Last check " + clock(u.last_check) + ". Last change " + clock(u.last_change) + "."),
+      h("h4", null, "Documents"),
+      h("ul", { class: "updates-docs" }, ...u.documents.map((d) =>
+        h("li", null, h("span", tx(d.title, {}), d.title), h("span", { class: "muted" }, " changed " + clock(d.last_changed))))),
+      h("h4", null, "Recent updates"),
+      u.updates.length ? h("ol", { class: "updates-log" }, ...u.updates.map((e) =>
+        h("li", { "data-status": e.status },
+          h("strong", null, clock(e.at) + ", " + e.trigger + ": " + (e.status === "applied" ? "applied" : e.status === "held" ? "held" : e.status)),
+          e.reason ? h("span", null, " " + e.reason) : null,
+          h("ul", null, ...(e.documents || []).map((d) => h("li", null,
+            (d.title || d.doc_id) + ": " + (CHANGE_WORDS[d.change] || d.change)
+            + (["added", "changed", "removed"].includes(d.change) ? " (passages " + (d.passages_removed || 0) + " removed, " + (d.passages_added || 0) + " added)" : "")
+            + (d.reason ? ". " + d.reason : ""))))))) : h("p", { class: "muted" }, "No updates recorded yet."));
+  }
+
+  async function checkNow() {
+    const btn = $("updates-check");
+    btn.disabled = true;
+    try { await api.refresh(); } catch (e) { notify(e.message); }
+    btn.disabled = false;
+    await openUpdates();
+    loadHealth();
   }
 
   // ---------- health ----------
@@ -556,6 +610,14 @@
       if (hl.review_mode && hl.review_mode.label) {
         el.append(h("p", { class: "health-line", "data-review-mode": state.reuseMode ? "reuse" : "review-all" },
           h("span", { class: "health-key" }, hl.review_mode.label)));
+      }
+      // A knowledge base kept current from its sources: when they were last checked and changed.
+      const up = hl.knowledge_base && hl.knowledge_base.updates;
+      if (up) {
+        el.append(h("p", { class: "health-line", "data-updates": "" },
+          h("span", { class: "health-key" }, "Sources"),
+          h("span", { class: "health-val" }, "checked " + clock(up.last_check) + ", last change " + clock(up.last_change)),
+          h("button", { type: "button", class: "link-btn", id: "updates-open", onclick: openUpdates }, "Updates")));
       }
       // Each knowledge base names its own country in the ask box.
       const kbInfo = hl.knowledge_base;
@@ -801,6 +863,14 @@
       box.append(h("div", { class: "note note-ok", role: "note" },
         h("strong", null, reuseLine(r)),
         h("span", null, r.reuse_stopped ? " Reuse was stopped afterwards; the same question now waits for a reviewer." : " Sent without a new review.")));
+    } else if (r.sources_changed && r.sources_changed.length && r.status === "awaiting_review") {
+      box.append(h("div", { class: "note note-warn", role: "note", "data-sources-changed": "" },
+        h("strong", null, "A source changed after this answer was drafted: " + r.sources_changed.map((x) => x.title || x.doc_id).join(", ") + "."),
+        h("span", null, " It cannot be approved. Ask the question again to get an answer from the current text.")));
+    } else if (r.sources_changed && r.sources_changed.length) {
+      box.append(h("div", { class: "note", role: "note", "data-sources-changed": "" },
+        h("strong", null, "A source has changed since: " + r.sources_changed.map((x) => x.title || x.doc_id).join(", ") + "."),
+        h("span", null, " Its citations open the text as it was when this answer was written.")));
     } else if (r.status === "held" && !r.review) {
       box.append(h("div", { class: "note note-warn", role: "note" },
         h("strong", null, "Held."),
@@ -918,9 +988,9 @@
     });
   }
 
-  async function getPage(doc, page) {
-    const key = doc + "/" + page;
-    if (!state.pages.has(key)) state.pages.set(key, api.page(doc, page));
+  async function getPage(doc, page, version) {
+    const key = doc + "/" + page + (version ? "@" + version : "");
+    if (!state.pages.has(key)) state.pages.set(key, api.page(doc, page, version));
     try { return await state.pages.get(key); } catch (e) { state.pages.delete(key); throw e; }
   }
 
@@ -947,7 +1017,7 @@
     if (!quiet) heading.focus({ preventScroll: true });
     let p;
     try {
-      p = await getPage(c.doc_id, c.page);
+      p = await getPage(c.doc_id, c.page, c.version);
     } catch (e) {
       if (token !== state.sourceToken) return;
       clear(v).append(heading, h("p", { class: "note note-warn" }, "Page " + c.page + " of " + (c.title || c.doc_id) + " could not be loaded: " + e.message + "."));
@@ -984,6 +1054,9 @@
       h("p", { class: "source-meta" }, (p.publisher ? p.publisher + ", " : "") + "page " + p.page),
       links,
       sel.cite ? citeStatus(sel.cite) : null,
+      c.changed_since ? h("p", { class: "note note-warn", "data-changed-since": "" },
+        "This document has changed since this answer was written. This is the text as it was then. "
+        + "Approved answers that cite it are no longer reused.") : null,
       sel.quote && !ok ? h("p", { class: "cite-status cite-bad" }, "The quoted words could not be found on this page.") : null,
       pageBox);
     // Rebuilding the panel took the heading out of the page for a moment; put focus back.
@@ -1157,13 +1230,15 @@
     }
     done.hidden = true; $("review-form").classList.remove("is-decided");
     fields.hidden = false;
-    const canApprove = r.status === "awaiting_review" && !!r.check;
+    const stale = !!(r.sources_changed && r.sources_changed.length);
+    const canApprove = r.status === "awaiting_review" && !!r.check && !stale;
     const canReject = (r.status === "awaiting_review" || r.status === "held") && !!r.check;
     approve.disabled = !canApprove || state.busy;
     reject.disabled = !canReject || state.busy;
     if (!r.check && firstOf(r.audit || [], "failed")) rule.textContent = "Dalil stopped before it finished, so there is nothing to decide.";
     else if (!r.check) rule.textContent = "You can decide once Dalil has finished checking the draft.";
     else if (r.status === "held") rule.textContent = "A held answer cannot be approved. Reject it with a note.";
+    else if (stale) rule.textContent = "A source changed after this answer was drafted, so it cannot be approved. Reject it, or ask the question again.";
     else rule.textContent = "Approving sends only the sentences under Answer to send. Cut sentences are never sent. A rejection note goes back to Dalil.";
   }
 
@@ -1345,6 +1420,8 @@
     initTabs();
     if (MOCK) document.title = "Dalil reviewer (sample data)";
     $("kb-select").addEventListener("change", switchKnowledgeBase);
+    $("updates-check").addEventListener("click", checkNow);
+    $("updates-close").addEventListener("click", () => $("updates-dialog").close());
     loadKnowledgeBases();
     loadHealth();
     await loadQueue();
