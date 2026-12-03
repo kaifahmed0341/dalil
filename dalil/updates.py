@@ -559,6 +559,10 @@ class Updater:
             if swapped:
                 for c in changes:
                     if c.change in ("added", "changed", "removed"):
+                        if c.change == "removed":  # nothing to show for it any more
+                            state.setdefault("documents", {}).pop(c.doc_id, None)
+                            state.setdefault("document_changes", {}).pop(c.doc_id, None)
+                            continue
                         state.setdefault("documents", {})[c.doc_id] = at
                         # "added" until the document changes for the first time.
                         state.setdefault("document_changes", {})[c.doc_id] = c.change

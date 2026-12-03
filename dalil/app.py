@@ -668,10 +668,16 @@ def create_app(
     def serving_documents(kb: KnowledgeBase, state: Mapping[str, Any]) -> list[dict[str, Any]]:
         """Each document as the version in use has it, not as the files on disk do."""
         changed = state.get("documents") or {}
-        kinds = state.get("document_changes") or {}
+        kinds = dict(state.get("document_changes") or {})
+        if any(d not in kinds for d in kb.pipeline.doc_versions):
+            # State written before kinds were kept: read them from the update log, newest first.
+            for e in reversed(kb.updater.log(200) if kb.updater else []):
+                for c in e.get("documents") or []:
+                    if c.get("change") in ("added", "changed"):
+                        kinds[c["doc_id"]] = c["change"]
         return [{"doc_id": d, "title": (kb.documents.get(d) or {}).get("title") or d, "sha256": sha,
                  "source_url": (kb.documents.get(d) or {}).get("source_url"), "last_changed": changed.get(d),
-                 "change": "added" if kinds.get(d) == "added" else "changed"}
+                 "change": kinds.get(d, "added")}
                 for d, sha in sorted(kb.pipeline.doc_versions.items())]
 
     @app.post("/api/knowledge-base/updates/accept")

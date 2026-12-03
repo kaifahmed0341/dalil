@@ -954,3 +954,16 @@ def test_the_documents_list_says_added_until_a_document_changes(hr_app):
     hr_app.post("/api/knowledge-base/refresh")
     docs = {d["doc_id"]: d["change"] for d in hr_app.get("/api/knowledge-base/updates").json()["documents"]}
     assert docs == {"annual-leave": "added", "notice": "changed"}
+
+
+def test_an_older_state_reads_added_or_changed_from_the_update_log(hr_app):
+    import json as _json
+
+    write(hr_app.folder, {"notice.md": NOTICE.replace("4 weeks'", "5 weeks'")})
+    hr_app.post("/api/knowledge-base/refresh")
+    u = Updater(hr_app.lib.active.profile)
+    state = u.state()
+    state.pop("document_changes")  # as a state file written before this change
+    u.state_path.write_text(_json.dumps(state))
+    docs = {d["doc_id"]: d["change"] for d in hr_app.get("/api/knowledge-base/updates").json()["documents"]}
+    assert docs == {"annual-leave": "added", "notice": "changed"}

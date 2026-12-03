@@ -513,11 +513,16 @@
   // alone today, "3 Dec, 15:59" on another day.
   const hmFmt = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Dubai" });
   const dayFmt = new Intl.DateTimeFormat("en-GB", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Asia/Dubai" });
+  const yearFmt = new Intl.DateTimeFormat("en-GB", {
+    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Dubai",
+  });
   function clock(iso) {
     if (!iso) return "never";
     const d = new Date(iso);
     if (isNaN(d)) return String(iso);
-    return dayFmt.format(d) === dayFmt.format(new Date()) ? hmFmt.format(d) : timeFmt.format(d);
+    const day = dayFmt.format(d), today = dayFmt.format(new Date());
+    if (day === today) return hmFmt.format(d);
+    return day.slice(-4) === today.slice(-4) ? timeFmt.format(d) : yearFmt.format(d);
   }
 
   const CHANGE_WORDS = { added: "added", changed: "changed", removed: "removed", held: "held, not applied", unreachable: "could not be reached, skipped" };
@@ -540,7 +545,7 @@
       h("h4", null, "Documents"),
       h("ul", { class: "updates-docs" }, ...u.documents.map((d) =>
         h("li", null, h("span", tx(d.title, {}), d.title),
-          h("span", { class: "muted" }, (d.change === "added" ? " added " : " changed ") + clock(d.last_changed))))),
+          d.last_changed ? h("span", { class: "muted" }, (d.change === "added" ? " added " : " changed ") + clock(d.last_changed)) : null))),
       (u.held || []).length ? h("h4", null, "Held, not applied") : null,
       (u.held || []).length ? h("ul", { class: "updates-held" }, ...u.held.map((d) =>
         h("li", { "data-held": d.doc_id },
