@@ -1,4 +1,4 @@
-# Dalil
+# <img src="docs/brand/dalil-mark.svg" width="40" height="40" alt=""> Dalil
 
 Dalil answers residents' questions about UAE government services from official documents. Every sentence it drafts points at a source sentence, a checker tests each one against the source word for word, and a person approves the answer before it goes out. It answers in English and Arabic, and it runs on one laptop with no network.
 
