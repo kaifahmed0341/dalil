@@ -189,7 +189,7 @@ class ChromaVectors:
 
     def __init__(self, directory: Path | str, ids: Sequence[str], sig: str,
                  vectors: Callable[[], Sequence[Sequence[float]]], *, ef_search: int = EF_SEARCH,
-                 margin: int = MARGIN):
+                 margin: int = MARGIN, construction: Mapping[str, int] | None = None):
         self.directory = Path(directory)
         self.ids = list(ids)
         self._index = {pid: i for i, pid in enumerate(self.ids)}
@@ -197,6 +197,8 @@ class ChromaVectors:
             raise VectorStoreError("passage ids are not unique; the vector store needs one id per passage")
         self.signature = sig
         self.ef_search, self.margin = ef_search, margin
+        self.construction = {"ef_construction": EF_CONSTRUCTION, "max_neighbors": MAX_NEIGHBORS,
+                             **(construction or {})}
         self.rebuilt = False
         self._client = _client(self.directory)
         self._col = self._open(vectors)
@@ -234,8 +236,7 @@ class ChromaVectors:
             self._client.delete_collection(COLLECTION)
         col = self._client.create_collection(
             COLLECTION, embedding_function=None,
-            configuration={"hnsw": {"space": "cosine", "ef_search": self.ef_search,
-                                    "ef_construction": EF_CONSTRUCTION, "max_neighbors": MAX_NEIGHBORS}},
+            configuration={"hnsw": {"space": "cosine", "ef_search": self.ef_search, **self.construction}},
             metadata={"dalil_signature": "building", "dalil_count": -1})
         for start in range(0, len(self.ids), ADD_BATCH):
             end = start + ADD_BATCH

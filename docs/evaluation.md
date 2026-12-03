@@ -1,5 +1,29 @@
 # Evaluation
 
+## Vector database in the search path, 3 December 2026
+
+Passage vectors moved from a Python list into a ChromaDB collection per knowledge base (README, "How Dalil searches"). Measured on the same M3 Pro laptop with `DALIL_EMBED_URL=http://127.0.0.1:8792/v1 uv run --extra itu python scripts/measure_search.py`, 43 citation questions on 1,030 passages, median milliseconds, on a quiet machine:
+
+| Store | Embed the question | Keywords | Vectors | Fusion | Whole search |
+|---|---|---|---|---|---|
+| Memory (before) | 26.8 | 0.3 | 45.2 | 0.1 | 72.5 |
+| ChromaDB | 17.5 | 0.3 | 9.7 | 0.1 | 27.6 |
+
+A second run while the model runs below shared the embedding server gave 48.6 and 7.5 ms for the vector search alone, and slower, noisier question embedding (90th percentile 137 ms): that column is the server's load, not the store's.
+
+SYNTHETIC, random unit vectors 2,048 wide, not passages, vector search alone, top 50, 3 searches per size. The in-memory loop ran over blocks of 10,000 and its times were added. The synthetic collections use ChromaDB's default graph settings; with Dalil's own, the 100,000 build used 20 minutes of CPU time across all cores without finishing and slowed the shared model servers, so it was stopped.
+
+| Vectors | Memory, ms | ChromaDB, ms | ChromaDB build, s | Exact top 50 found by ChromaDB | Same order |
+|---|---|---|---|---|---|
+| 10,000 | 488 | 22.9 | 15.8 | 73% | 0 of 3 |
+| 100,000 | 5,549 | 52.6 | 302 | 15% | 0 of 3 |
+
+The in-memory loop grows with the number of vectors, about half a second at 10,000 and five and a half at 100,000, which is where a vector database starts to matter. ChromaDB stays near 50 ms, but on random vectors with its default graph settings it finds only part of the exact top 50: 73% at 10,000 and 15% at 100,000.
+
+Random vectors are the hardest case for an approximate index, since no vector is much closer than another, so a larger knowledge base must be checked again with the gate before it relies on the index, with the graph and search settings raised until it passes. On real passages the index's own top 50 matched the exact top 50 for every question. **Gate:** for all 76 evaluation questions (43 citation, 7 open-data, the ITU scenarios' 20 in English and Arabic, 6 UK), ChromaDB's top 50 equals the exact top 50, same passages, same order; Dalil also re-orders ChromaDB's candidates by the exact dot product, so the result does not depend on the index's own ordering. `tests/test_vector_gate.py`.
+
+With `DALIL_VECTOR_STORE=chroma` at `ed2354e`, one run each, Nemotron 3 Nano 4B drafting: the seven ITU scenarios in English passed 10 of 10 steps, and every search's audit entry names ChromaDB. The Arabic scenarios, the open-data questions and the UK scenarios were not rerun here; the gate shows their searches return the same passages.
+
 ## The ITU final version, 30 November 2026
 
 Measured on an Apple M3 Pro laptop with 18 GB of memory, both models on its GPU through Metal, fully offline, open data on the local database. "Main" is commit `49e8e0e`, the code in the 25 November video, on its own 1,024 passages. "26 Nov" is `29fd611`, measured on 26 November. "c2ded15, rerun" is the same code (`c2ded15` changed only docs/ and README.md) measured again on 30 November on the same two model servers, which had not restarted. "Final" is `524c29e`, measured on 30 November; the head after it changes only tests and docs. Every column is on 1,030 passages except Main. NVIDIA Nemotron 3 Nano 4B drafted every answer. The reports are in [itu/runs/](itu/runs/); they hold ids, statuses and document ids, no document text.

@@ -82,6 +82,33 @@ To add a base for another country or field, such as a university's regulations:
 
 A profile is checked when it loads: its paths stay inside the repository, its ID patterns compile, and its fixed sentences hold no numbers.
 
+## How Dalil searches
+
+**How pages are cut** (`dalil/chunk.py`). Each page is split at every sentence end and paragraph break, and the pieces are packed into passages of about 300 to 1,200 characters. A passage closes before a heading (a law's "Article (5)", a heading line on a web page) once it holds 300 characters, at a paragraph break once it holds 600, and at a sentence end only when the next sentence would take it past 1,200. Only a single sentence over 2,000 characters is cut in the middle, at a comma or a space. Every passage is an exact slice of its page, so a citation points at one span.
+
+**What is stored where.**
+
+| What | Where |
+|---|---|
+| Questions, drafts, checks, reviews and the audit trail | SQLite, `build/dalil.db` (one per knowledge base) |
+| Passage vectors (Nemotron-3-Embed-1B, 2,048 numbers each) | ChromaDB, one collection per knowledge base under `build/vectors/`, cosine distance |
+| Keyword index (BM25) | In memory, built from the passages file at start |
+
+A question is searched twice: by its words (BM25) and by its meaning (its vector against the passage vectors). The two top-50 lists are merged by reciprocal rank and the first eight go to the writer. The ChromaDB collection is built from the cached embeddings the first time it is needed, and rebuilt by itself whenever the passages, the model or its prefix change, so there is no extra build step and a stale collection is never searched. ChromaDB is called directly, with telemetry off and no embedding function of its own: Dalil supplies every vector. ITU's `KnowledgeBase` class is not used here because it cannot set the index's search parameters, which the check below needs; `scripts/build_itu_kb.py` still builds ITU's collections with it.
+
+`DALIL_VECTOR_STORE` picks the store: `auto` (the default) uses ChromaDB when it is installed (`uv sync --extra itu`) and memory when it is not; `chroma` refuses to start without it; `memory` is the search Dalil had before, a Python loop over every vector. If ChromaDB fails while answering, the search moves to memory and the screen's header says so. The header names the store in use, and each search's audit entry records the store and how long it took.
+
+**Same answers.** For every evaluation question (the 43 citation questions, the open-data questions, the seven ITU scenarios in English and Arabic, and the UK scenarios: 76 in all), ChromaDB's top 50 are the same passages in the same order as the exact search's top 50. `tests/test_vector_gate.py` checks this whenever ChromaDB and the built knowledge base are present.
+
+**Measured** with `scripts/measure_search.py`, on the laptop below, 43 questions, median milliseconds:
+
+| Store | Embed the question | Keywords | Vectors | Fusion | Whole search |
+|---|---|---|---|---|---|
+| Memory, before | 26.8 | 0.3 | 45.2 | 0.1 | 72.5 |
+| ChromaDB, now | 17.5 | 0.3 | 9.7 | 0.1 | 27.6 |
+
+Embedding the question is the embedding server's time and moves with its load; the vector column is the stores' own difference. On 1,030 passages both are far below the 10 seconds the writer takes, so the vector database is not what makes Dalil fast today. It starts to matter as a knowledge base grows: on SYNTHETIC random vectors, not passages, the in-memory loop took about half a second at 10,000 vectors and five and a half seconds at 100,000, against 23 and 53 ms for ChromaDB. On such random vectors the index, with ChromaDB's default settings, found only 73% and 15% of the exact top 50, so a knowledge base that large must pass the gate above again, with the index's settings raised, before it is trusted. Details in [docs/evaluation.md](docs/evaluation.md).
+
 ## Policies covered
 
 | Field | Documents |

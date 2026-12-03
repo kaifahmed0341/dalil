@@ -15,13 +15,15 @@ numbers, not passages. They show where a vector database starts to matter,
 not how Dalil answers. The in-memory search runs over blocks of 10,000
 vectors and adds the times, because 100,000 vectors as Python lists would
 take about 6 GB; the loop is the same code and its cost is linear in the
-number of vectors. The ChromaDB collection is built in a temporary folder
-and deleted afterwards. Prints timings and counts only, never document text.
+number of vectors. The ChromaDB collection is built in a temporary folder,
+with ChromaDB's default graph settings (see SYNTHETIC_BUILD), and deleted
+afterwards. Prints timings and counts only, never document text.
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import shutil
@@ -37,7 +39,12 @@ sys.path.insert(0, str(ROOT))
 from dalil import vectors as vstore  # noqa: E402
 from dalil.retrieve import HybridRetriever, Retriever, _unit  # noqa: E402
 
+print = functools.partial(print, flush=True)  # noqa: A001  progress shows in a log
 BLOCK = 10_000
+# Synthetic collections are built with ChromaDB's default graph settings: with
+# Dalil's own (ef_construction 400, 32 neighbours) building 100,000 vectors
+# 2,048 wide did not finish in 20 minutes of CPU time on a laptop. Searches use Dalil's ef_search either way.
+SYNTHETIC_BUILD = {"ef_construction": 100, "max_neighbors": 16}
 
 
 def pct(values: list[float], q: float) -> float:
@@ -108,7 +115,7 @@ def synthetic(sizes: list[int], dim: int, queries: int) -> None:
                 ids = [f"s{i}" for i in range(size)]
                 t = time.perf_counter()
                 store = vstore.ChromaVectors(folder, ids, f"synthetic-{size}",
-                                             lambda: np.concatenate(blocks).tolist())
+                                             lambda: np.concatenate(blocks), construction=SYNTHETIC_BUILD)
                 build_s = time.perf_counter() - t
                 times, equal, found = [], 0, 0
                 for j, q in enumerate(qs):
