@@ -67,8 +67,16 @@ def watch_seconds(environ: dict[str, str] | None = None) -> int:
         return 0
 
 
+def swap_failure(detail: str = "") -> str:
+    """The one wording for an update on disk that could not be swapped in, so a
+    repeated failure is recognised and logged once."""
+    return ("the update is on disk but could not be swapped in" + (f" ({detail})" if detail else "")
+            + "; the old version stays in use and the next check tries again")
+
+
 def now_utc() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """UTC to the millisecond, so two updates in one second still read as two changes."""
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def sha256(data: bytes) -> str:
@@ -294,6 +302,9 @@ class Updater:
         # Called just before the vector store changes in place, so a running
         # app can move its current version's search to memory first.
         self.before_vectors = before_vectors
+        # Called once the new files are written, before the update is reported:
+        # the running app builds and swaps in the new version, True when it did.
+        self.on_applied: Callable[[], bool] | None = None
         self.dir = profile.build_dir
         self.files = Path(profile.corpus_dir) if profile.corpus_dir else self.dir / "files"
         self.versions = self.dir / "versions"
@@ -375,6 +386,17 @@ class Updater:
         Raises TimeoutError only when another check holds the lock too long."""
         with _Lock(self.dir / ".update.lock", LOCK_WAIT):
             return self._check(trigger)
+
+    def folder_changed(self, versions: dict[str, str]) -> bool:
+        """Whether the source folder differs from `versions` (doc_id -> SHA-256 of
+        the version in use): a file added, removed or changed. Reads only the
+        folder's files, never the network, so it is cheap enough to ask per question."""
+        folder = self.profile.sources.folder
+        if folder is None or not folder.is_dir():
+            return False
+        now = {d.doc_id: d.sha for d in scan_folder(folder) if not d.problem}
+        in_use = {d: sha for d, sha in versions.items() if not d.startswith("web-")}
+        return now != in_use
 
     def held(self) -> list[dict[str, Any]]:
         """Documents whose new version was held, with the fingerprint and reason shown."""
@@ -522,10 +544,26 @@ class Updater:
                                           else ""))
             self._apply(accepted, removed, [new_rows[d] for d in order], [new_docs[d] for d in order],
                         passages, old_passages, [rows[d]["file"] for d in removed])
-            for c in changes:
-                if c.change in ("added", "changed", "removed"):
-                    state.setdefault("documents", {})[c.doc_id] = at
-            state["last_change"] = at
+            # The running app swaps the new version in before anything reports
+            # the change: the log, the last change and each document's time say
+            # what the app serves, never what is only on disk.
+            swapped, failure = True, ""
+            if self.on_applied is not None:
+                try:
+                    swapped = bool(self.on_applied())
+                except Exception as e:
+                    swapped = False
+                    failure = f"{type(e).__name__}: {str(e)[:200]}"
+                if not swapped:
+                    failure = swap_failure(failure)
+            if swapped:
+                for c in changes:
+                    if c.change in ("added", "changed", "removed"):
+                        state.setdefault("documents", {})[c.doc_id] = at
+                state["last_change"] = at
+                state["last_failure"] = ""
+            else:
+                state["last_failure"] = failure
         if accept is not None:  # only that document's hold is settled
             held_now = {d: h for d, h in held_before.items() if d != accept[0]}
         state["held"] = held_now
@@ -535,6 +573,8 @@ class Updater:
         problems = [c.as_dict() for c in changes if c.change in ("held", "unreachable")]
         entry = {"at": at, "trigger": trigger, "status": "applied" if applied else ("held" if problems else "no_change"),
                  "documents": [c.as_dict() for c in changes]}
+        if applied and state.get("last_failure"):
+            entry.update(status="failed", reason=state["last_failure"])
         # A check that changed nothing is logged only when what it could not read differs from last time.
         signature = sha256(json.dumps(sorted((p["doc_id"], p["change"], p.get("reason", "")) for p in problems))
                            .encode("utf-8"))

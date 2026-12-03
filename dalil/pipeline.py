@@ -172,6 +172,9 @@ class Pipeline:
         # knowledge base kept current from its sources (dalil/updates.py). Fixed
         # for the life of this pipeline: an update builds a new one.
         self.doc_versions: dict[str, str] = dict(doc_versions or {})
+        # For a knowledge base with a source folder: whether the folder differs
+        # from the version in use, asked before an approved answer is reused.
+        self.sources_changed: Callable[[], bool] | None = None
         self._documents_hash: str | None = None
 
     @property
@@ -235,8 +238,13 @@ class Pipeline:
                 kwargs["doc_versions"] = {doc_id(r["file"]): r["sha256"] for r in load_manifest(profile.manifest)}
             except CorpusError:
                 kwargs["doc_versions"] = {}
-        return cls.from_build(store or Store(profile.store), passages_path=profile.passages,
-                              open_data_dir=profile.open_data_dir, **kwargs)
+        p = cls.from_build(store or Store(profile.store), passages_path=profile.passages,
+                           open_data_dir=profile.open_data_dir, **kwargs)
+        if getattr(profile, "sources", None) is not None and profile.sources.folder is not None:
+            from dalil.updates import Updater
+            updater = Updater(profile)
+            p.sources_changed = lambda: updater.folder_changed(p.doc_versions)
+        return p
 
     def data_source(self) -> tuple[Any, str]:
         """The open-data source and "", or None and why it is unavailable."""
@@ -505,6 +513,13 @@ class Pipeline:
                 why = "the approved answer is in another language"
             elif found["fingerprint"] != self.fingerprint:
                 why = "the knowledge base changed since the approval"
+            elif self.doc_versions and self._kb_files and \
+                    reuse.documents_hash(self._kb_files[0], self._kb_files[1]) != self._documents_hash:
+                # The files on disk changed and the new version is not in use yet.
+                why = "the documents changed on disk; the new version is being loaded"
+            elif self.sources_changed is not None and self.sources_changed():
+                # A source file changed and the next check has not picked it up yet.
+                why = "a source document changed; the new version is being loaded"
         if why:
             self.store.event(qid, "reuse_skipped", {"why": why, **({"source_id": found["source_id"]} if found else {})})
             return None

@@ -857,3 +857,62 @@ def test_small_settings_checks(tmp_path):
     _write_atomic(target, "new")
     assert target.read_text() == "new" and (target.stat().st_mode & 0o777) == 0o600
     assert [p.name for p in tmp_path.iterdir()] == ["f.txt"]
+
+
+# --- the window between the files and the swap (stage kit trial) ---------------------------------------
+
+
+@pytest.fixture
+def reuse_on(monkeypatch):
+    monkeypatch.setenv("DALIL_REUSE_APPROVED", "1")
+
+
+def test_nothing_reports_a_change_before_the_new_version_answers(reuse_on, hr_app):
+    client, lib = hr_app, hr_app.lib
+    approved = ask(client)
+    assert client.post(f"/api/questions/{approved['id']}/review",
+                       json={"decision": "approve", "reviewer": "Ana"}).status_code == 200
+    assert client.post("/api/questions", json={"question": approved["question"]}).json()["status"] == "reused"
+    waiting = ask(client, "How much notice must I give after probation?")
+    before_health = client.get("/api/health").json()["knowledge_base"]["updates"]["last_change"]
+    before_docs = client.get("/api/knowledge-base/updates").json()["documents"]
+    seen = {}
+    real_build = lib.build
+
+    def slow_build(kb_id):
+        # Files are on disk now, the new version is not in use yet.
+        seen["health"] = client.get("/api/health").json()["knowledge_base"]["updates"]["last_change"]
+        seen["docs"] = client.get("/api/knowledge-base/updates").json()["documents"]
+        seen["log"] = client.get("/api/knowledge-base/updates").json()["updates"][0]["trigger"]
+        seen["reuse"] = client.post("/api/questions", json={"question": approved["question"]}).json()["status"]
+        seen["approve"] = client.post(f"/api/questions/{waiting['id']}/review",
+                                      json={"decision": "approve", "reviewer": "Ana"}).status_code
+        return real_build(kb_id)
+
+    lib.build = slow_build
+    write(client.folder, {"annual-leave.md": LEAVE.replace("25 working days", "30 working days"),
+                          "notice.md": NOTICE.replace("4 weeks'", "5 weeks'")})
+    assert lib.refresh(lib.active.id, "background check")["status"] == "applied"
+    assert seen["health"] == before_health and seen["docs"] == before_docs and seen["log"] == "first build"
+    assert seen["reuse"] != "reused"  # the old approval is not reused while the files are newer
+    assert seen["approve"] == 409  # the waiting answer's source changed on disk
+    # Once swapped: the change is reported and the next question answers from the new text.
+    assert client.get("/api/health").json()["knowledge_base"]["updates"]["last_change"] != before_health
+    again = ask(client)
+    assert again["status"] == "awaiting_review" and not again.get("reused_from")
+    assert "30" in " ".join(c.get("quote", "") for c in cites(again, "annual-leave"))
+    old = client.get(f"/api/questions/{approved['id']}").json()
+    assert all(c["changed_since"] for c in cites(old, "annual-leave"))
+
+
+def test_an_approval_is_not_reused_once_a_source_file_changes_even_before_the_check(reuse_on, hr_app):
+    client = hr_app
+    approved = ask(client)
+    client.post(f"/api/questions/{approved['id']}/review", json={"decision": "approve", "reviewer": "Ana"})
+    assert client.post("/api/questions", json={"question": approved["question"]}).json()["status"] == "reused"
+    write(client.folder, {"annual-leave.md": LEAVE.replace("25 working days", "30 working days")})
+    # No check has run: the files under build/ are unchanged, only the source folder.
+    out = client.post("/api/questions", json={"question": approved["question"]}).json()
+    assert out["status"] != "reused"
+    skipped = [a for a in client.get(f"/api/questions/{out['id']}").json()["audit"] if a["kind"] == "reuse_skipped"]
+    assert "source document changed" in skipped[0]["detail"]["why"]

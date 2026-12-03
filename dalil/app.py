@@ -265,25 +265,35 @@ class Library:
 
     def _refresh(self, kb_id: str, trigger: str) -> dict[str, Any]:
         kb = self.loaded[kb_id]
-        updater = kb.updater
-        retire = getattr(kb.pipeline.retriever, "retire", None)
-        updater.before_vectors = retire if callable(retire) else None
+        updater = self._prepare(kb)
         try:
             try:
                 result = updater.check(trigger)
             except TimeoutError as e:  # the updater's lock only
                 return {"status": "busy", "reason": str(e), "knowledge_base": kb_id}
             entry = result.entry
-            on_disk = _files_hash(kb.profile)
-            if (result.applied or on_disk != kb.files_hash) and self.build is not None:
-                new = self.build(kb_id)
-                if not self.replace(new):
-                    reason = ("the update is on disk but could not be swapped in; the old version stays in use "
-                              "and the next check tries again")
-                    entry = {**entry, "status": "failed", "reason": reason}
+            current = self.loaded[kb_id]
+            if not result.applied and _files_hash(current.profile) != current.files_hash and self.build is not None:
+                # The files on disk are newer than the version in use (a standalone
+                # update, or an earlier swap that failed): swap them in now.
+                from dalil.updates import swap_failure
+                try:
+                    swapped = self.replace(self.build(kb_id))
+                    reason = "" if swapped else swap_failure()
+                except Exception as e:
+                    swapped, reason = False, swap_failure(f"{type(e).__name__}: {str(e)[:200]}")
+                if not swapped:
+                    entry = {"at": _now(), "trigger": trigger, "status": "failed", "reason": reason, "documents": []}
                     state = updater.state()
-                    if state.get("last_failure") != reason:
+                    if state.get("last_failure") != reason:  # the same failure again: logged once
                         updater._record(entry, {**state, "last_failure": reason})
+                    else:
+                        updater._record_state({**state, "last_check": entry["at"]})
+                    return entry
+                if swapped:
+                    entry = {"at": _now(), "trigger": trigger, "status": "applied",
+                             "reason": "the version on disk is now the one in use", "documents": []}
+                    updater._record(entry, {**updater.state(), "last_change": entry["at"], "last_failure": ""})
             if entry.get("status") != "failed":
                 state = updater.state()
                 if state.get("last_failure"):
@@ -303,6 +313,17 @@ class Library:
                 pass
             return entry
 
+    def _prepare(self, kb: KnowledgeBase) -> Any:
+        """The knowledge base's updater, wired to this library: the version in
+        use moves to memory before the store changes, and the new version is
+        built and swapped in before the update is reported."""
+        updater = kb.updater
+        retire = getattr(kb.pipeline.retriever, "retire", None)
+        updater.before_vectors = retire if callable(retire) else None
+        if self.build is not None:
+            updater.on_applied = lambda: self.replace(self.build(kb.id))
+        return updater
+
     def accept(self, kb_id: str, doc_id: str, sha: str, reviewer: str) -> dict[str, Any]:
         """Apply one held version on a person's word, then swap it in. Raises
         ValueError when that version is not held now."""
@@ -315,12 +336,7 @@ class Library:
         if not lock.acquire(timeout=self.REFRESH_WAIT):
             raise ValueError("another check of this knowledge base is running; try again")
         try:
-            retire = getattr(kb.pipeline.retriever, "retire", None)
-            updater.before_vectors = retire if callable(retire) else None
-            entry = updater.accept(doc_id, sha, reviewer).entry
-            if self.build is not None and not self.replace(self.build(kb_id)):
-                entry = {**entry, "status": "failed", "reason": "accepted on disk; the next check swaps it in"}
-            return entry
+            return self._prepare(kb).accept(doc_id, sha, reviewer).entry
         except TimeoutError as e:
             raise ValueError(str(e)) from None
         finally:
@@ -458,6 +474,23 @@ def create_app(
                if changed else {}),
         }
 
+    def changed_on_disk(kb: KnowledgeBase, qid: str) -> list[dict[str, str]]:
+        """Cited documents whose files changed after the answer was drafted, even
+        before the new version is swapped in, so approval is refused at once."""
+        if kb.updater is None:
+            return []
+        try:
+            from dalil.corpus import doc_id as _doc_id, load_manifest
+            disk = {_doc_id(r["file"]): (r["sha256"], r["title"]) for r in load_manifest(kb.profile.manifest)}
+        except Exception:
+            return []
+        rec = kb.pipeline.store.get(qid) or {}
+        versions = drafted_versions(rec)
+        cited = {c["doc_id"] for s in (rec.get("check") or {}).get("sentences", []) if s.get("kept")
+                 for c in s.get("citations", []) if c.get("doc_id")}
+        return [{"doc_id": d, "title": disk.get(d, ("", d))[1]} for d in sorted(cited)
+                if d in versions and disk.get(d, ("", ""))[0] != versions[d]]
+
     def drafted_versions(rec: Mapping[str, Any]) -> dict[str, str]:
         for a in rec.get("audit") or []:
             if a.get("kind") == "document_versions":
@@ -488,7 +521,7 @@ def create_app(
         reviewer, _ = kb.pipeline.screener.redact(redact(body.reviewer)[0])
         note, _ = kb.pipeline.screener.redact(redact(body.note)[0])
         if body.decision == "approve":
-            stale = detail(qid).get("sources_changed")
+            stale = detail(qid).get("sources_changed") or changed_on_disk(kb, qid)
             if stale:
                 names = ", ".join(s["title"] for s in stale)
                 raise HTTPException(409, f"{names} changed after this answer was drafted, so it cannot be approved. "
@@ -623,7 +656,14 @@ def create_app(
         state = updater.state()
         return {"knowledge_base": kb.id, "sources": kb.profile.sources.summary(),
                 "last_check": state.get("last_check"), "last_change": state.get("last_change"),
-                "documents": updater.documents(), "held": updater.held(), "updates": updater.log(20)}
+                "documents": serving_documents(kb, state), "held": updater.held(), "updates": updater.log(20)}
+
+    def serving_documents(kb: KnowledgeBase, state: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """Each document as the version in use has it, not as the files on disk do."""
+        changed = state.get("documents") or {}
+        return [{"doc_id": d, "title": (kb.documents.get(d) or {}).get("title") or d, "sha256": sha,
+                 "source_url": (kb.documents.get(d) or {}).get("source_url"), "last_changed": changed.get(d)}
+                for d, sha in sorted(kb.pipeline.doc_versions.items())]
 
     @app.post("/api/knowledge-base/updates/accept")
     def accept_update(body: AcceptIn) -> dict[str, Any]:
