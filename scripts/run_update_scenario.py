@@ -61,7 +61,14 @@ def main() -> int:
         return run(args, spec)
     finally:
         from dalil import vectors as vstore
-        vstore._CLIENTS.pop(str(vectors.resolve()), None)
+        root = str(vectors.resolve())
+        with vstore._CLIENTS_LOCK:  # every client opened under the temporary root
+            for key in [k for k in vstore._CLIENTS if k == root or k.startswith(root + os.sep)]:
+                client = vstore._CLIENTS.pop(key)
+                try:
+                    client.clear_system_cache()
+                except Exception:
+                    pass
         shutil.rmtree(vectors, ignore_errors=True)
 
 

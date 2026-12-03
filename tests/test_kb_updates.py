@@ -947,23 +947,10 @@ def test_a_reused_answer_keeps_the_versions_of_the_approval_it_copies(reuse_on, 
     assert after["status"] != "reused"
 
 
-def test_the_documents_list_says_added_until_a_document_changes(hr_app):
-    docs = {d["doc_id"]: d["change"] for d in hr_app.get("/api/knowledge-base/updates").json()["documents"]}
-    assert docs == {"annual-leave": "added", "notice": "added"}
+def test_the_documents_list_shows_when_the_version_in_use_came_in(hr_app):
+    first = {d["doc_id"]: d["last_changed"] for d in hr_app.get("/api/knowledge-base/updates").json()["documents"]}
+    assert all(first.values()) and all("change" not in d for d in hr_app.get("/api/knowledge-base/updates").json()["documents"])
     write(hr_app.folder, {"notice.md": NOTICE.replace("4 weeks'", "5 weeks'")})
     hr_app.post("/api/knowledge-base/refresh")
-    docs = {d["doc_id"]: d["change"] for d in hr_app.get("/api/knowledge-base/updates").json()["documents"]}
-    assert docs == {"annual-leave": "added", "notice": "changed"}
-
-
-def test_an_older_state_reads_added_or_changed_from_the_update_log(hr_app):
-    import json as _json
-
-    write(hr_app.folder, {"notice.md": NOTICE.replace("4 weeks'", "5 weeks'")})
-    hr_app.post("/api/knowledge-base/refresh")
-    u = Updater(hr_app.lib.active.profile)
-    state = u.state()
-    state.pop("document_changes")  # as a state file written before this change
-    u.state_path.write_text(_json.dumps(state))
-    docs = {d["doc_id"]: d["change"] for d in hr_app.get("/api/knowledge-base/updates").json()["documents"]}
-    assert docs == {"annual-leave": "added", "notice": "changed"}
+    now = {d["doc_id"]: d["last_changed"] for d in hr_app.get("/api/knowledge-base/updates").json()["documents"]}
+    assert now["annual-leave"] == first["annual-leave"] and now["notice"] > first["notice"]

@@ -83,7 +83,7 @@ def load_documents(path: Path | str = DEFAULT_DOCUMENTS) -> dict[str, dict[str, 
             d = json.loads(line)
             out[d["doc_id"]] = {
                 "title": display_title(d.get("title")), "publisher": d.get("publisher"),
-                "source_url": d.get("source_url"),
+                "source_url": d.get("source_url"), "retrieved_utc": d.get("retrieved_utc"),
                 "pages": {int(p["page"]): p.get("text") or "" for p in d.get("pages") or []},
             }
     return out
@@ -667,17 +667,11 @@ def create_app(
 
     def serving_documents(kb: KnowledgeBase, state: Mapping[str, Any]) -> list[dict[str, Any]]:
         """Each document as the version in use has it, not as the files on disk do."""
-        changed = state.get("documents") or {}
-        kinds = dict(state.get("document_changes") or {})
-        if any(d not in kinds for d in kb.pipeline.doc_versions):
-            # State written before kinds were kept: read them from the update log, newest first.
-            for e in reversed(kb.updater.log(200) if kb.updater else []):
-                for c in e.get("documents") or []:
-                    if c.get("change") in ("added", "changed"):
-                        kinds[c["doc_id"]] = c["change"]
+        # When the version in use was read in: kept with the document itself, so
+        # it is right whatever happened to the swaps in between.
         return [{"doc_id": d, "title": (kb.documents.get(d) or {}).get("title") or d, "sha256": sha,
-                 "source_url": (kb.documents.get(d) or {}).get("source_url"), "last_changed": changed.get(d),
-                 "change": kinds.get(d, "added")}
+                 "source_url": (kb.documents.get(d) or {}).get("source_url"),
+                 "last_changed": (kb.documents.get(d) or {}).get("retrieved_utc")}
                 for d, sha in sorted(kb.pipeline.doc_versions.items())]
 
     @app.post("/api/knowledge-base/updates/accept")

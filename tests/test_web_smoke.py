@@ -429,13 +429,15 @@ def test_the_updates_window_has_no_stray_words_and_uses_the_screens_clock(browse
     if not held:
         updates["held"] = []
     updates["documents"] = [
-        {**updates["documents"][0], "change": "changed"},
         {"doc_id": "expenses", "title": "Expenses policy", "sha256": "d" * 64, "source_url": None,
-         "last_changed": "2026-12-03T10:01:00Z", "change": "added"}]
+         "last_changed": "2026-11-20T10:01:00Z"}]
     sources_line, text, held_items = updates_window_text(browser, updates)
     for word in ("null", "undefined"):
         assert word not in text
     for word in (" AM", " PM"):
         assert word not in text and word not in sources_line
-    assert "Annual leave policy changed" in text and "Expenses policy added" in text
+    # 10:01 UTC is 14:01 in Dubai, the screen's zone, with the date for another day.
+    assert "Expenses policy updated 20 Nov, 14:01" in text
+    # The header's check at 10:05 UTC: 14:05 in Dubai, with or without the date.
+    assert "14:05" in sources_line and "14:01" in text.split("Last change", 1)[1].split(".")[0]
     assert held_items == (1 if held else 0)

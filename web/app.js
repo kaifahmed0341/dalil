@@ -545,7 +545,7 @@
       h("h4", null, "Documents"),
       h("ul", { class: "updates-docs" }, ...u.documents.map((d) =>
         h("li", null, h("span", tx(d.title, {}), d.title),
-          d.last_changed ? h("span", { class: "muted" }, (d.change === "added" ? " added " : " changed ") + clock(d.last_changed)) : null))),
+          d.last_changed ? h("span", { class: "muted" }, " updated " + clock(d.last_changed)) : null))),
       (u.held || []).length ? h("h4", null, "Held, not applied") : null,
       (u.held || []).length ? h("ul", { class: "updates-held" }, ...u.held.map((d) =>
         h("li", { "data-held": d.doc_id },
