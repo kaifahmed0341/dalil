@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -52,6 +54,18 @@ def main() -> int:
     spec = json.loads((ROOT / "kb" / "hr-sample" / "update-scenario.json").read_text("utf-8"))
     if WORK.exists():
         shutil.rmtree(WORK)
+    # Its vector store goes in a temporary folder, removed at the end, never under build/vectors.
+    vectors = Path(tempfile.mkdtemp(prefix="dalil-update-scenario-"))
+    os.environ["DALIL_VECTOR_DIR"] = str(vectors)
+    try:
+        return run(args, spec)
+    finally:
+        from dalil import vectors as vstore
+        vstore._CLIENTS.pop(str(vectors.resolve()), None)
+        shutil.rmtree(vectors, ignore_errors=True)
+
+
+def run(args: argparse.Namespace, spec: dict) -> int:
     shutil.copytree(ROOT / "kb" / "hr-sample" / "policies", WORK / "policies")
     raw = json.loads((ROOT / "kb" / "hr-sample" / "profile.json").read_text("utf-8"))
     raw.update(id="hr-update-scenario", sources={"folder": "build/scenario-kb/policies"},

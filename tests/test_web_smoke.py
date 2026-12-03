@@ -400,3 +400,41 @@ def test_a_held_answer_whose_source_changed_keeps_its_held_note(browser):
     notes = page.locator("#state-note").inner_text()
     assert "Held." in notes and "A source has changed since" in notes
     page.close()
+
+
+def updates_window_text(browser, updates):
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+
+    def route(rt):
+        if rt.request.url.split("#")[0].split("?")[0].endswith("/api/knowledge-base/updates"):
+            rt.fulfill(status=200, content_type="application/json", body=json.dumps(updates))
+        else:
+            handle(rt, HEALTH_HR)
+
+    page.route("**/*", route)
+    page.goto(f"{BASE}/#q1")
+    page.wait_for_selector("#health [data-updates]")
+    sources_line = page.locator("#health [data-updates]").inner_text()
+    page.locator("#updates-open").click()
+    page.locator("#updates-dialog [data-sources]").wait_for()
+    text = page.locator("#updates-dialog").inner_text()
+    page.close()
+    return sources_line, text
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_the_updates_window_has_no_stray_words_and_uses_the_screens_clock(browser, held):
+    updates = copy.deepcopy(UPDATES)
+    if not held:
+        updates["held"] = []
+    updates["documents"] = [
+        {**updates["documents"][0], "change": "changed"},
+        {"doc_id": "expenses", "title": "Expenses policy", "sha256": "d" * 64, "source_url": None,
+         "last_changed": "2026-12-03T10:01:00Z", "change": "added"}]
+    sources_line, text = updates_window_text(browser, updates)
+    for word in ("null", "undefined"):
+        assert word not in text
+    for word in (" AM", " PM"):
+        assert word not in text and word not in sources_line
+    assert "Annual leave policy changed" in text and "Expenses policy added" in text
+    assert ("Held, not applied" in text) is held

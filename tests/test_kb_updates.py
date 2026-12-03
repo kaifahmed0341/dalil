@@ -945,3 +945,12 @@ def test_a_reused_answer_keeps_the_versions_of_the_approval_it_copies(reuse_on, 
     assert "25 working days" in page["text"]
     after = client.post("/api/questions", json={"question": approved["question"]}).json()
     assert after["status"] != "reused"
+
+
+def test_the_documents_list_says_added_until_a_document_changes(hr_app):
+    docs = {d["doc_id"]: d["change"] for d in hr_app.get("/api/knowledge-base/updates").json()["documents"]}
+    assert docs == {"annual-leave": "added", "notice": "added"}
+    write(hr_app.folder, {"notice.md": NOTICE.replace("4 weeks'", "5 weeks'")})
+    hr_app.post("/api/knowledge-base/refresh")
+    docs = {d["doc_id"]: d["change"] for d in hr_app.get("/api/knowledge-base/updates").json()["documents"]}
+    assert docs == {"annual-leave": "added", "notice": "changed"}

@@ -509,12 +509,15 @@
   }
 
   // ---------- knowledge-base updates ----------
+  // The same zone and 24-hour style as every other time on the screen: the time
+  // alone today, "3 Dec, 15:59" on another day.
+  const hmFmt = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Dubai" });
+  const dayFmt = new Intl.DateTimeFormat("en-GB", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Asia/Dubai" });
   function clock(iso) {
     if (!iso) return "never";
     const d = new Date(iso);
     if (isNaN(d)) return String(iso);
-    const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    return d.toDateString() === new Date().toDateString() ? t : d.toLocaleDateString() + " " + t;
+    return dayFmt.format(d) === dayFmt.format(new Date()) ? hmFmt.format(d) : timeFmt.format(d);
   }
 
   const CHANGE_WORDS = { added: "added", changed: "changed", removed: "removed", held: "held, not applied", unreachable: "could not be reached, skipped" };
@@ -530,13 +533,14 @@
     if (!u.sources) { body.append(h("p", null, "This knowledge base names no sources, so it is not updated automatically.")); return; }
     const src = u.sources;
     const where = [src.folder ? "the folder " + src.folder : null, src.urls ? plural(src.urls, "web address") : null].filter(Boolean).join(" and ");
-    body.append(
+    add(body,
       h("p", { "data-sources": "" }, "Dalil reads only the sources an administrator listed for this knowledge base: " + where + "."
         + (src.check_every_seconds ? " It checks them every " + every(src.check_every_seconds) + " while watching is on." : "")),
       h("p", null, "Last check " + clock(u.last_check) + ". Last change " + clock(u.last_change) + "."),
       h("h4", null, "Documents"),
       h("ul", { class: "updates-docs" }, ...u.documents.map((d) =>
-        h("li", null, h("span", tx(d.title, {}), d.title), h("span", { class: "muted" }, " changed " + clock(d.last_changed))))),
+        h("li", null, h("span", tx(d.title, {}), d.title),
+          h("span", { class: "muted" }, (d.change === "added" ? " added " : " changed ") + clock(d.last_changed))))),
       (u.held || []).length ? h("h4", null, "Held, not applied") : null,
       (u.held || []).length ? h("ul", { class: "updates-held" }, ...u.held.map((d) =>
         h("li", { "data-held": d.doc_id },

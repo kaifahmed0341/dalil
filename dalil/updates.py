@@ -560,6 +560,8 @@ class Updater:
                 for c in changes:
                     if c.change in ("added", "changed", "removed"):
                         state.setdefault("documents", {})[c.doc_id] = at
+                        # "added" until the document changes for the first time.
+                        state.setdefault("document_changes", {})[c.doc_id] = c.change
                 state["last_change"] = at
                 state["last_failure"] = ""
             else:
