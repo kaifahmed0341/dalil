@@ -25,6 +25,18 @@ out keeps the UAE wording.
 
 DALIL_KB picks the profile at start (default "uae"). The reviewer screen can
 switch between profiles while the app runs; see dalil/app.py.
+
+A profile can instead name its sources, the documents an administrator trusts,
+and Dalil builds and updates the knowledge base from them (dalil/updates.py):
+
+    {"id": "hr-sample", "name": "Company HR policies (sample)", "country": "Example Company",
+     "audience": "employees of an example company",
+     "sources": {"folder": "kb/hr-sample/policies", "urls": ["https://..."], "check_every_minutes": 5}}
+
+"folder" is a folder of .md, .txt, .html and .pdf files; "urls" lists web
+addresses, or names a file of them, one per line. Dalil reads only these and
+never follows links. With sources, manifest, documents, passages and store
+default to files under build/kb/<id>/, written by the updater.
 """
 
 from __future__ import annotations
@@ -49,6 +61,23 @@ class ProfileError(ValueError):
 
 
 @dataclass(frozen=True)
+class Sources:
+    """Where a knowledge base's documents come from, as an administrator named them."""
+
+    folder: Path | None = None
+    urls: tuple[str, ...] = ()
+    check_every_seconds: int | None = None
+
+    def summary(self) -> dict[str, Any]:
+        folder = None
+        if self.folder:
+            folder = (self.folder.relative_to(REPO_ROOT).as_posix() if self.folder.is_relative_to(REPO_ROOT)
+                      else str(self.folder))
+        return {"folder": folder,
+                "urls": len(self.urls), "check_every_seconds": self.check_every_seconds}
+
+
+@dataclass(frozen=True)
 class Profile:
     id: str
     name: str
@@ -69,6 +98,13 @@ class Profile:
     # The ask box's label and example question on the reviewer screen.
     ask_label: str = ""
     example_question: str = ""
+    sources: Sources | None = None
+
+    @property
+    def build_dir(self) -> Path:
+        """Where the updater keeps this knowledge base's files: the passages
+        file's folder, build/kb/<id>/ by default."""
+        return Path(self.passages).parent
 
     @property
     def labels(self) -> dict[str, str]:
@@ -86,10 +122,56 @@ def _path(value: Any, what: str, profile_id: str) -> Path:
     return REPO_ROOT / value
 
 
+def _urls(value: Any, pid: str) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):  # a file of addresses, one per line; # starts a comment
+        path = _path(value, "sources.urls", pid)
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError as e:
+            raise ProfileError(f"{pid}: sources.urls: {e}") from None
+        value = [line.split("#", 1)[0].strip() for line in lines]
+    if not isinstance(value, list):
+        raise ProfileError(f"{pid}: sources.urls must be a list of addresses or a file of them")
+    urls = tuple(u for u in (str(x).strip() for x in value) if u)
+    for u in urls:
+        if not re.match(r"^https?://[^\s/]+", u):
+            raise ProfileError(f"{pid}: sources.urls: not a web address: {u!r}")
+    return urls
+
+
+def _sources(raw: Any, pid: str) -> Sources | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ProfileError(f"{pid}: sources must be {{\"folder\": ..., \"urls\": ..., \"check_every_minutes\": ...}}")
+    # The folder may be anywhere an administrator keeps the documents: an
+    # absolute path, or a path inside the repository.
+    value = raw.get("folder")
+    if value and isinstance(value, str) and Path(value).expanduser().is_absolute():
+        folder: Path | None = Path(value).expanduser()
+    else:
+        folder = _path(value, "sources.folder", pid) if value else None
+    urls = _urls(raw.get("urls"), pid)
+    if folder is None and not urls:
+        raise ProfileError(f"{pid}: sources needs a folder, urls or both")
+    minutes = raw.get("check_every_minutes")
+    if minutes is not None and (not isinstance(minutes, (int, float)) or minutes <= 0):
+        raise ProfileError(f"{pid}: sources.check_every_minutes must be a positive number")
+    return Sources(folder, urls, int(minutes * 60) if minutes else None)
+
+
 def parse(raw: Mapping[str, Any]) -> Profile:
     pid = raw.get("id")
     if not isinstance(pid, str) or not _ID.match(pid):
         raise ProfileError(f"profile id must be lower-case letters, digits and dashes: {pid!r}")
+    sources = _sources(raw.get("sources"), pid)
+    if sources is not None:  # the updater writes these under build/kb/<id>/
+        built = f"build/kb/{pid}"
+        raw = {"manifest": f"{built}/MANIFEST.csv", "documents": f"{built}/documents.jsonl",
+               "passages": f"{built}/passages.jsonl", "store": f"{built}/dalil.db",
+               "corpus_dir": f"{built}/files", **raw}
     for key in ("name", "country", "audience", "manifest", "documents", "passages", "store"):
         if not raw.get(key):
             raise ProfileError(f"{pid}: {key} is required")
@@ -128,6 +210,7 @@ def parse(raw: Mapping[str, Any]) -> Profile:
         attribution=raw.get("attribution", ""),
         ask_label=raw.get("ask_label", ""),
         example_question=raw.get("example_question", ""),
+        sources=sources,
     )
 
 

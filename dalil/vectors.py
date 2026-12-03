@@ -41,6 +41,7 @@ import os
 import re
 import sys
 import threading
+import time
 import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
@@ -373,3 +374,53 @@ class ChromaVectors:
         if sorted(r["ids"]) != sorted(wanted):
             raise VectorStoreError(f"asked the collection for {len(wanted)} vectors, got {len(r['ids'])}")
         return dict(self._dots(query, r["ids"], r["embeddings"]))
+
+
+def apply_delta(directory: Path | str, upserts: Mapping[str, Sequence[float]], deletes: Sequence[str],
+                sig: str, count: int) -> bool:
+    """Change a knowledge base's collection in place after an update: upsert
+    the new and changed passages' vectors by id, delete the removed ids, and
+    set the signature to the new passages', so the next open finds it fresh.
+    The collection is never deleted, so a server holding it keeps working.
+    False when there is no collection yet (the next open builds it)."""
+    import fcntl
+
+    import numpy as np
+    from chromadb.errors import NotFoundError
+
+    directory = Path(directory)
+    if not directory.is_dir():
+        return False
+    client = _client(directory)
+    with open(directory / ".dalil-build.lock", "w") as lock:
+        deadline = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise VectorStoreError(f"another process is building {directory.name}") from None
+                time.sleep(0.05)
+        try:
+            try:
+                col = client.get_collection(COLLECTION, embedding_function=None)
+            except NotFoundError:
+                return False
+            # Marked stale first, so an update cut short is rebuilt on the next open.
+            col.modify(metadata={**(col.metadata or {}), "dalil_signature": "updating"})
+            ids = list(upserts)
+            for start in range(0, len(ids), ADD_BATCH):
+                batch_ids = ids[start:start + ADD_BATCH]
+                batch = np.asarray([upserts[i] for i in batch_ids], dtype=np.float64)
+                norms = np.linalg.norm(batch, axis=1, keepdims=True)
+                col.upsert(ids=batch_ids, embeddings=batch / np.where(norms == 0, 1.0, norms))
+            if deletes:
+                col.delete(ids=list(deletes))
+            width = len(next(iter(upserts.values()))) if upserts else (col.metadata or {}).get("dalil_width", 0)
+            ok = col.count() == count
+            col.modify(metadata={"dalil_signature": sig if ok else "stale", "dalil_count": count,
+                                 "dalil_width": width})
+            return ok
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
