@@ -462,3 +462,145 @@ def test_new_kb_builds_a_knowledge_base_that_answers_and_picks_up_a_new_file(tmp
         assert any(c.get("doc_id") == "vaccines" for s in rec.check["sentences"] if s["kept"] for c in s["citations"])
     finally:
         shutil.rmtree(ROOT / "build" / "kb" / kb_id, ignore_errors=True)
+
+
+# --- review round 1 ---------------------------------------------------------------------------------
+
+
+def test_two_sources_with_one_document_id_are_held_not_flipped(tmp_path):
+    folder = tmp_path / "docs"
+    write(folder, {"annual-leave.md": LEAVE, "Annual Leave.txt": "Annual leave: 40 days.\n", "notice.md": NOTICE})
+    profile = make_profile(tmp_path, folder)
+    u = Updater(profile)
+    first = u.check("first build")
+    held = [d for d in first.entry["documents"] if d["change"] == "held"]
+    assert len(held) == 1 and "same document id" in held[0]["reason"]
+    assert not u.check("again").applied  # nothing flips on the next check
+
+
+def test_url_ids_keep_the_query_and_untitled_pages_are_named_by_address():
+    from dalil.updates import url_doc_id, _title
+
+    assert url_doc_id("https://x.example/page?id=1") != url_doc_id("https://x.example/page?id=2")
+    assert _title("x.pdf", b"%PDF-1.4", fallback=False) == ""
+
+
+def test_a_missing_folder_keeps_its_documents(tmp_path, local_site):
+    base, _ = local_site
+    folder = tmp_path / "share"
+    write(folder, {"annual-leave.md": LEAVE, "notice.md": NOTICE})
+    profile = make_profile(tmp_path, folder, (f"{base}/leave",))
+    u = Updater(profile, fetch=lambda url: fetch_url(url, timeout=2))
+    u.check("first build")
+    shutil.rmtree(folder)  # the share is not mounted for a moment
+    result = u.check("background check")
+    assert not result.applied and any("cannot be read" in d.get("reason", "") for d in result.entry["documents"])
+    assert {p["doc_id"] for p in passages_of(profile)} >= {"annual-leave", "notice"}
+
+
+@needs_chroma
+def test_a_heading_change_updates_the_vectors(tmp_path):
+    folder = tmp_path / "docs"
+    text = "Booking leave\nBook leave through the HR portal two weeks ahead.\n"
+    write(folder, {"leave.md": text, **{f"p{i}.md": f"Rule {i}: {i} days.\n" for i in range(5)}})
+    profile = make_profile(tmp_path, folder)
+    store_dir = tmp_path / "vectors"
+    emb = HashEmbedder()
+
+    def factory(path):
+        return r.HybridRetriever(r.Retriever.from_jsonl(path), emb, store="chroma", store_dir=store_dir)
+
+    u = Updater(profile, retriever_factory=factory)
+    u.check("first build")
+    factory(profile.passages).vector_index()
+    passages = passages_of(profile)
+    # Same passage text, another heading: what is embedded changed.
+    import dalil.updates as up
+    calls = {}
+    real = v.apply_delta
+
+    def spy(directory, upserts, deletes, sig, count):
+        calls["upserts"] = set(upserts)
+        return real(directory, upserts, deletes, sig, count)
+
+    old = [dict(p) for p in passages]
+    for p in passages:
+        if p["doc_id"] == "leave":
+            p["heading"] = "Holidays"
+    up_ok = u  # the updater compares the embedded text, heading included
+    import pytest as _pt
+    mp = _pt.MonkeyPatch()
+    mp.setattr(v, "apply_delta", spy)
+    try:
+        Path(profile.passages).write_text("".join(json.dumps(p) + "\n" for p in passages), "utf-8")
+        up_ok._update_vectors(passages, old)
+    finally:
+        mp.undo()
+    assert any(pid.startswith("leave:") for pid in calls["upserts"])
+
+
+def test_an_arabic_pdf_is_extracted_with_its_reading_order_repaired(tmp_path, monkeypatch):
+    import dalil.updates as up
+    from dalil.updates import SourceDoc
+
+    seen = []
+
+    def fake_extract(row, corpus_dir):
+        seen.append(row["language"])
+        return {"doc_id": "circular", "kind": "pdf", "pages": [{"page": 1, "text": "تعميم بشأن الإجازات السنوية للموظفين"}],
+                "char_count": 30, "language": row["language"], "sha256": row["sha256"]}
+
+    monkeypatch.setattr(up.corpus, "extract_document", fake_extract)
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    u = Updater(make_profile(tmp_path, folder))
+    u.dir.mkdir(parents=True, exist_ok=True)
+    out = u._extract(SourceDoc("circular", "circular.pdf", "folder", data=b"%PDF"))
+    assert seen == ["en", "ar"] and out["record"]["language"] == "ar"
+
+
+@needs_chroma
+def test_refresh_moves_the_replaced_version_to_memory_before_the_store_changes(hr_app, tmp_path, monkeypatch):
+    lib = hr_app.lib
+    old = lib.active
+    retired = []
+    monkeypatch.setattr(old.pipeline.retriever, "retire", lambda: retired.append(True))
+    import dalil.updates as up
+
+    def run_hook(self, passages, old_passages):
+        if self.before_vectors:
+            self.before_vectors()
+
+    monkeypatch.setattr(up.Updater, "_update_vectors", run_hook)
+    write(hr_app.folder, {"notice.md": NOTICE.replace("4 weeks'", "5 weeks'")})
+    assert lib.refresh(old.id, "refresh button")["status"] == "applied"
+    assert retired == [True] and lib.active is not old
+
+
+def test_retire_keeps_the_old_vectors_in_memory():
+    hyb = r.HybridRetriever(r.Retriever(__import__("test_retrieve").PASSAGES), HashEmbedder())
+    hyb.search("visa", 2)
+    before = hyb.search("gratuity", 3)
+    hyb.retire()
+    assert hyb.search("gratuity", 3) == before and hyb.vector_index().name == "memory"
+
+
+def test_one_refresh_at_a_time_per_knowledge_base(hr_app):
+    lib = hr_app.lib
+    lib.REFRESH_WAIT = 0.1
+    lock = lib._refresh_locks.setdefault(lib.active.id, threading.Lock())
+    with lock:
+        assert lib.refresh(lib.active.id, "refresh button")["status"] == "busy"
+
+
+def test_the_log_keeps_the_last_entries(tmp_path, monkeypatch):
+    import dalil.updates as up
+
+    monkeypatch.setattr(up, "LOG_KEEP", 3)
+    folder = tmp_path / "docs"
+    write(folder, {"annual-leave.md": LEAVE})
+    u = Updater(make_profile(tmp_path, folder))
+    for n in range(5):
+        write(folder, {"annual-leave.md": LEAVE + f"\nVersion {n} of this policy.\n"})
+        u.check(f"check {n}")
+    assert len(u.log_path.read_text().splitlines()) == 3 and u.log()[0]["trigger"] == "check 4"

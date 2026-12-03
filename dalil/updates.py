@@ -95,7 +95,7 @@ class SourceDoc:
         return sha256(self.data) if self.data is not None else ""
 
 
-def _title(name: str, data: bytes) -> str:
+def _title(name: str, data: bytes, fallback: bool = True) -> str:
     text = data[:4000].decode("utf-8", "ignore")
     if name.endswith(".md"):
         m = re.search(r"(?m)^#\s+(.+?)\s*#*\s*$", text)
@@ -105,7 +105,7 @@ def _title(name: str, data: bytes) -> str:
         m = re.search(r"<title[^>]*>(.*?)</title>", text, re.IGNORECASE | re.DOTALL)
         if m and m.group(1).strip():
             return " ".join(m.group(1).split())
-    return Path(name).stem.replace("-", " ").replace("_", " ").strip().capitalize()
+    return Path(name).stem.replace("-", " ").replace("_", " ").strip().capitalize() if fallback else ""
 
 
 def scan_folder(folder: Path) -> list[SourceDoc]:
@@ -123,7 +123,9 @@ def scan_folder(folder: Path) -> list[SourceDoc]:
 
 def url_doc_id(url: str) -> str:
     parts = urlsplit(url)
-    slug = re.sub(r"[^a-z0-9]+", "-", f"{parts.netloc}{parts.path}".lower()).strip("-")[:80].strip("-")
+    slug = re.sub(r"[^a-z0-9]+", "-", f"{parts.netloc}{parts.path}".lower()).strip("-")[:70].strip("-")
+    if parts.query:  # two addresses differing only in their query are two documents
+        slug += "-" + hashlib.sha256(parts.query.encode("utf-8")).hexdigest()[:8]
     return f"web-{slug or 'page'}"
 
 
@@ -150,7 +152,7 @@ def fetch_url(url: str, timeout: float = FETCH_TIMEOUT) -> SourceDoc:
         return SourceDoc(did, f"{did}{ext}", "url", url, problem=f"the address answered {status}")
     if len(data) > MAX_BYTES:
         return SourceDoc(did, f"{did}{ext}", "url", url, problem="the page is larger than 20 MB")
-    return SourceDoc(did, f"{did}{ext}", "url", url, data=data, title=_title(f"x{ext}", data) or url)
+    return SourceDoc(did, f"{did}{ext}", "url", url, data=data, title=_title(f"x{ext}", data, fallback=False) or url)
 
 
 # --------------------------------------------------------------------------
@@ -238,12 +240,16 @@ class Updater:
     once: one check runs at a time per knowledge base."""
 
     def __init__(self, profile: Any, fetch: Callable[[str], SourceDoc] = fetch_url,
-                 retriever_factory: Callable[[Path], Any] | None = None):
+                 retriever_factory: Callable[[Path], Any] | None = None,
+                 before_vectors: Callable[[], None] | None = None):
         if profile.sources is None:
             raise ValueError(f"knowledge base {profile.id} names no sources")
         self.profile = profile
         self.fetch = fetch
         self.retriever_factory = retriever_factory
+        # Called just before the vector store changes in place, so a running
+        # app can move its current version's search to memory first.
+        self.before_vectors = before_vectors
         self.dir = profile.build_dir
         self.files = Path(profile.corpus_dir) if profile.corpus_dir else self.dir / "files"
         self.versions = self.dir / "versions"
@@ -294,8 +300,12 @@ class Updater:
 
     def _record(self, entry: dict[str, Any], state: dict[str, Any]) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
-        with self.log_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        try:
+            lines = self.log_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+        lines = [*lines, json.dumps(entry, ensure_ascii=False)][-LOG_KEEP:]
+        _write_atomic(self.log_path, "\n".join(lines) + "\n")
         _write_atomic(self.state_path, json.dumps(state, ensure_ascii=False, indent=1))
 
     # ---- the check
@@ -331,8 +341,12 @@ class Updater:
         with tempfile.TemporaryDirectory(dir=self.dir, prefix=".incoming-") as tmp:
             (Path(tmp) / src.file).write_bytes(src.data or b"")
             record = corpus.extract_document(row, tmp)
-        text = "\n".join(p["text"] for p in record["pages"])
-        record["language"] = row["language"] = lang.language(text) if text.strip() else "en"
+            text = "\n".join(p["text"] for p in record["pages"])
+            language = lang.language(text) if text.strip() else "en"
+            if language == "ar" and record["kind"] == "pdf":  # Arabic PDF lines need their reading order back
+                row["language"] = "ar"
+                record = corpus.extract_document(row, tmp)
+        record["language"] = row["language"] = language
         return {"row": row, "record": record}
 
     def _check(self, trigger: str) -> CheckResult:
@@ -343,8 +357,26 @@ class Updater:
         changes: list[Change] = []
         accepted: dict[str, dict[str, Any]] = {}
         seen: set[str] = set()
-        for src in self.sources():
+        sources = self.sources()
+        counts: dict[str, int] = {}
+        for src in sources:
+            counts[src.doc_id] = counts.get(src.doc_id, 0) + 1
+        folder = self.profile.sources.folder
+        if folder is not None and not folder.is_dir():
+            # A folder that is missing or not mounted: keep its documents, do not remove them.
+            changes.append(Change("*folder*", str(folder), "held", reason=f"the folder {folder} cannot be read"))
+            seen.update(d for d, row in rows.items() if not row.get("source_url"))
+        for src in sources:
             seen.add(src.doc_id)
+            if counts[src.doc_id] > 1:
+                old = rows.get(src.doc_id)
+                changes.append(Change(src.doc_id, src.title or src.doc_id, "held", (old or {}).get("sha256", ""),
+                                      reason=f"{counts[src.doc_id]} sources give the same document id {src.doc_id!r}; "
+                                             "rename one of them"))
+                counts[src.doc_id] = -1  # held once, not once per copy
+                continue
+            if counts[src.doc_id] < 0:
+                continue
             old = rows.get(src.doc_id)
             title = src.title or (old or {}).get("title") or src.doc_id
             if src.problem:
@@ -458,8 +490,13 @@ class Updater:
         if getattr(retriever, "embedder", None) is None or getattr(retriever, "store", "") != "chroma":
             return
         vectors = retriever._passage_vectors()  # embeds only texts the cache lacks
-        old = {p["passage_id"]: p["text"] for p in old_passages}
+        from dalil.retrieve import Retriever
+
+        # Compared on the text that is embedded, heading included.
+        old = {p["passage_id"]: Retriever.index_text(p) for p in old_passages}
         index = {p["passage_id"]: i for i, p in enumerate(passages)}
-        upserts = {pid: vectors[i] for pid, i in index.items() if old.get(pid) != passages[i]["text"]}
+        upserts = {pid: vectors[i] for pid, i in index.items() if old.get(pid) != Retriever.index_text(passages[i])}
         deletes = [pid for pid in old if pid not in index]
+        if self.before_vectors is not None:
+            self.before_vectors()
         vstore.apply_delta(retriever.store_dir, upserts, deletes, retriever._signature(vectors), len(passages))

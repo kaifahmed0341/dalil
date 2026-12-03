@@ -196,6 +196,7 @@ class Library:
         self.choices = dict(choices or {active.id: active.summary()})
         self.build = build
         self._lock = threading.Lock()
+        self._refresh_locks: dict[str, threading.Lock] = {}
 
     def switch(self, kb_id: str) -> KnowledgeBase:
         with self._lock:
@@ -220,6 +221,7 @@ class Library:
                           file=sys.stderr)
 
     SWAP_WAIT = 5.0
+    REFRESH_WAIT = 30.0
 
     def replace(self, kb: KnowledgeBase) -> bool:
         """Put a newly built version of a loaded knowledge base in place. A
@@ -246,6 +248,23 @@ class Library:
         updater = kb.updater if kb is not None else None
         if updater is None:
             return {"status": "no_sources", "knowledge_base": kb_id}
+        with self._lock:
+            lock = self._refresh_locks.setdefault(kb_id, threading.Lock())
+        # One refresh per knowledge base at a time, across check, build and swap,
+        # so an older build is never swapped in over a newer one.
+        if not lock.acquire(timeout=self.REFRESH_WAIT):
+            return {"status": "busy", "reason": "another check of this knowledge base is running",
+                    "knowledge_base": kb_id}
+        try:
+            return self._refresh(kb_id, trigger)
+        finally:
+            lock.release()
+
+    def _refresh(self, kb_id: str, trigger: str) -> dict[str, Any]:
+        kb = self.loaded[kb_id]
+        updater = kb.updater
+        retire = getattr(kb.pipeline.retriever, "retire", None)
+        updater.before_vectors = retire if callable(retire) else None
         try:
             result = updater.check(trigger)
             entry = result.entry

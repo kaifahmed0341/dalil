@@ -343,6 +343,16 @@ class HybridRetriever:
                     self._index = vstore.MemoryVectors(vectors, normalised=True)
             return self._index
 
+    def retire(self) -> None:
+        """Search this retriever's own vectors in memory from now on. The app
+        calls it on the version being replaced, before the vector store is
+        changed in place, so a question still running on it sees exactly the
+        passages and vectors it started with."""
+        from dalil import vectors as vstore
+        with self._index_lock:
+            if self._vectors is not None and self._index is not None and self._index.name != "memory":
+                self._index = vstore.MemoryVectors(self._vectors, normalised=True)
+
     def _fall_back(self, error: Exception) -> Any:
         """The vector store failed for good: search in memory from now on."""
         from dalil import vectors as vstore
