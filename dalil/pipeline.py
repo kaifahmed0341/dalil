@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import time
 
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -524,10 +525,14 @@ class Pipeline:
         else:
             english = self.english_query(qid, q)
             past = self.recall(qid, q, english)
+            started = time.perf_counter()
             hits = self.search(q, past.avoid, english)
+            searched = round((time.perf_counter() - started) * 1000, 1)
+            store = (getattr(self.retriever, "last_search", None) or {}).get("store")
             self.store.event(qid, "retrieved", {
                 "k": self.k, "hits": len(hits),
                 "top": [{"passage_id": h.passage_id, "score": round(h.score, 3)} for h in hits[:3]],
+                "search_ms": searched, **({"store": store} if store else {}),
             })
             # Open data answers how many or how much. A question that only
             # mentions a subject a rule covers, such as "Can I get my Emirates

@@ -544,6 +544,14 @@
         h("p", { class: "health-line" },
           h("span", { class: "dot " + (ds.on ? "dot-on" : "dot-off"), "aria-hidden": "true" }),
           h("span", { class: "health-key" }, ds.label), h("span", { class: "health-val" }, ds.detail)));
+      // Which search answers: keywords with the vector database, or in memory. Older servers send none.
+      if (hl.search && hl.search.label) {
+        const full = String(hl.search.label);
+        const at = full.indexOf(":");
+        el.append(h("p", { class: "health-line", "data-search": String(hl.search.store || "") },
+          h("span", { class: "health-key" }, at > 0 ? full.slice(0, at).trim() : "Search"),
+          h("span", { class: "health-val" }, at > 0 ? full.slice(at + 1).trim() : full)));
+      }
       state.reuseMode = !!(hl.review_mode && hl.review_mode.reuse_approved);
       if (hl.review_mode && hl.review_mode.label) {
         el.append(h("p", { class: "health-line", "data-review-mode": state.reuseMode ? "reuse" : "review-all" },
